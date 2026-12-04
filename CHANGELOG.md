@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: the client server with FastAPI 0.165 and opentelemetry-api 1.46
+
+- The `server` and `dev` extras cap `opentelemetry-api` below 1.46. FastAPI
+  0.150 and later depend on it, and FastAPI 0.165's telemetry calls the
+  `get_logger` signature that 1.46 dropped, so with both every request failed
+  with a `TypeError`. A fresh install resolves both to their newest versions.
+
 ### Added: `omit_unset` on `extract_standardized_cal_params`
 
 - The op spec gains the optional `omit_unset` param of the calibration

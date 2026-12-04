@@ -53,11 +53,17 @@ dev = [
     "httpx>=0.27",
     # The client server tests import FastAPI and psutil.
     "fastapi>=0.115",
+    # FastAPI 0.165's telemetry calls the get_logger signature 1.46 dropped,
+    # which fails every request. Lift once FastAPI follows.
+    "opentelemetry-api<1.46",
     "psutil>=5.9",
 ]
 # FastAPI server for the browser client (aa-recipe serve).
 server = [
     "fastapi>=0.115",
+    # FastAPI 0.165's telemetry calls the get_logger signature 1.46 dropped,
+    # which fails every request. Lift once FastAPI follows.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.30",
     # Run process liveness checks and process tree kills.
     "psutil>=5.9",
