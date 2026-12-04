@@ -41,7 +41,7 @@ export function SurveyWarningDialog({ sid, graph }: { sid: string; graph: Graph 
       ))}
       {warning.config && (
         <p className="rc-field-help">
-          The file is written already. Undo does not reach it; change the values back in the Run Config pane to
+          The file is written already. Undo does not reach it; change the values back in the Config pane to
           use the survey cache again.
         </p>
       )}

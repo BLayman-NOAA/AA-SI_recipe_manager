@@ -2,6 +2,28 @@
 // Regenerate with: npm run gen:api
 
 export interface paths {
+    "/api/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Folder
+         * @description What a folder under a recipe root holds; no path lists the roots.
+         *
+         *     Read only. A path outside the roots is 403 and a missing one 404.
+         */
+        get: operations["list_folder_api_folders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -335,6 +357,46 @@ export interface paths {
          * @description Apply edit operations in order, all or none.
          */
         post: operations["edit_api_sessions__sid__edits_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{sid}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export
+         * @description Write the recipe as a notebook, script or echodataflow flow, or preview it.
+         */
+        post: operations["export_api_sessions__sid__export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{sid}/export/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Content
+         * @description The recipe as a notebook, script or echodataflow flow, as text to save.
+         */
+        post: operations["export_content_api_sessions__sid__export_content_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -735,6 +797,114 @@ export interface components {
             /** Step Id */
             step_id?: string | null;
         };
+        /**
+         * ExportContentRequest
+         * @description The recipe as it is now, generated for the browser to save.
+         *
+         *     Nothing is written under a recipe root. ``include_tracker`` adds the
+         *     round trip tracker to a notebook; other formats ignore it.
+         */
+        ExportContentRequest: {
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "notebook" | "script" | "echodataflow";
+            /**
+             * Include Tracker
+             * @default false
+             */
+            include_tracker: boolean;
+        };
+        /**
+         * ExportContentResponse
+         * @description The generated files of an export, for the browser to save.
+         *
+         *     ``name`` is the default file name of a notebook or script, or the flow's
+         *     folder name for echodataflow. ``files`` holds the one notebook or
+         *     script, or the flow module and its five sidecars, the module first.
+         */
+        ExportContentResponse: {
+            /** Files */
+            files: components["schemas"]["ExportFile"][];
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "notebook" | "script" | "echodataflow";
+            /** Name */
+            name: string;
+        };
+        /**
+         * ExportFile
+         * @description One generated file: its name and its text.
+         */
+        ExportFile: {
+            /** Name */
+            name: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ExportRequest
+         * @description An export of the session's recipe as it is now, unsaved edits included.
+         *
+         *     A relative ``path`` is taken from the recipe's folder; null means the
+         *     default, beside the recipe. For ``echodataflow`` the path is a folder.
+         *     ``include_tracker`` adds the round trip tracker to a notebook; other
+         *     formats ignore it.
+         */
+        ExportRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "notebook" | "script" | "echodataflow";
+            /**
+             * Include Tracker
+             * @default false
+             */
+            include_tracker: boolean;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+            /** Path */
+            path?: string | null;
+        };
+        /** ExportResponse */
+        ExportResponse: {
+            result: components["schemas"]["ExportResult"];
+        };
+        /**
+         * ExportResult
+         * @description What an export wrote, or would write on a dry run.
+         *
+         *     ``target`` is the notebook or script, or the folder for echodataflow.
+         *     ``written`` lists every file, the main one first; ``existing`` the ones
+         *     already on disk. ``unsaved`` is whether the session has unsaved edits.
+         */
+        ExportResult: {
+            /** Existing */
+            existing: string[];
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "notebook" | "script" | "echodataflow";
+            /** Target */
+            target: string;
+            /** Unsaved */
+            unsaved: boolean;
+            /** Written */
+            written: string[];
+        };
         /** FileRef */
         FileRef: {
             /**
@@ -755,6 +925,25 @@ export interface components {
             path: string;
             /** Text */
             text: string;
+        };
+        /**
+         * FolderListing
+         * @description What a folder under a recipe root holds, by name, sorted.
+         *
+         *     ``path`` is null when the recipe roots are listed instead, and ``parent``
+         *     is null then and at a root. Names that start with a dot are left out.
+         */
+        FolderListing: {
+            /** Files */
+            files: string[];
+            /** Folders */
+            folders: string[];
+            /** Parent */
+            parent: string | null;
+            /** Path */
+            path: string | null;
+            /** Roots */
+            roots: string[];
         };
         /** HealthResponse */
         HealthResponse: {
@@ -853,10 +1042,18 @@ export interface components {
         /**
          * InputsBlock
          * @description The declared inputs, and the values shown; NaN is sent as ``.nan``.
+         *
+         *     ``unsaved`` lists the session's values Save writes into the recipe;
+         *     ``kept`` names the session's values Save leaves, since the run config
+         *     file sets those inputs too.
          */
         InputsBlock: {
             /** Declared */
             declared: components["schemas"]["InputField"][];
+            /** Kept */
+            kept: string[];
+            /** Unsaved */
+            unsaved: components["schemas"]["UnsavedInput"][];
             /** Values */
             values: {
                 [key: string]: unknown;
@@ -1496,6 +1693,20 @@ export interface components {
             reloaded: string[];
             session: components["schemas"]["SessionResponse"];
         };
+        /**
+         * UnsavedInput
+         * @description A session input value Save writes as the default in ``document``.
+         */
+        UnsavedInput: {
+            /** Default */
+            default: unknown;
+            /** Document */
+            document: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: unknown;
+        };
         /** ValidationBlock */
         ValidationBlock: {
             /** Problems */
@@ -1512,6 +1723,82 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_folder_api_folders_get: {
+        parameters: {
+            query?: {
+                path?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderListing"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;
@@ -2872,6 +3159,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EditResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    export_api_sessions__sid__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    export_content_api_sessions__sid__export_content_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportContentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportContentResponse"];
                 };
             };
             /** @description Bad Request */

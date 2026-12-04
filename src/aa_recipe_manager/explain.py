@@ -73,6 +73,9 @@ class StepCacheExplanation:
     status: str  # "hit" | "marker-hit" | "miss" | "never-cached"
     tier: str | None = None
     candidate: CandidateExplanation | None = None
+    #: The hit is an entry saved under the earlier pipeline input hash rule,
+    #: which a run still reads.
+    earlier_rule: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -80,6 +83,7 @@ class StepCacheExplanation:
             "step_hash": self.step_hash,
             "status": self.status,
             "tier": self.tier,
+            "earlier_rule": self.earlier_rule,
             "candidate": None if self.candidate is None else self.candidate.to_dict(),
         }
 
@@ -111,7 +115,10 @@ class CacheExplanation:
             short_hash = step.step_hash[:12]
             if step.status in ("hit", "marker-hit"):
                 label = "HIT" if step.status == "hit" else "HIT (marker)"
-                lines.append(f"{label:<14} [{step.tier}]  {step.step_id}  {short_hash}")
+                line = f"{label:<14} [{step.tier}]  {step.step_id}  {short_hash}"
+                if step.earlier_rule:
+                    line += "  (saved under the earlier hash rule)"
+                lines.append(line)
                 continue
             if step.status == "never-cached":
                 lines.append(f"{'NEVER CACHED':<14} {step.step_id}  {short_hash}")
@@ -203,7 +210,8 @@ def explain_cache(
     Probes tiers in the normal read order ``[user, survey]``. For misses,
     the nearest candidate (same ``step_id``, most recent ``created_at``)
     across all tiers is diffed field-by-field against the recomputed
-    fingerprint payload.
+    fingerprint payload. A step held only at its hash under the earlier
+    pipeline input rule is a hit, as a run reads it, marked ``earlier_rule``.
     """
     fingerprints = compute_step_fingerprints(
         dag, inputs or {}, storage_options=storage_options
@@ -230,6 +238,20 @@ def explain_cache(
             )
         )
 
+    legacy = fingerprints.legacy_hashes
+    earlier_tiers = [
+        (
+            name,
+            CheckpointManager(
+                manager.location,
+                {**fingerprints.hashes, **legacy},
+                storage_options=storage_options,
+            ),
+        )
+        for name, manager in tiers
+        if legacy
+    ]
+
     # One scan per tier root; reused for every missed step.
     entries_by_tier = {name: manager.iter_entries() for name, manager in tiers}
     upstream = _step_upstream(dag)
@@ -244,15 +266,16 @@ def explain_cache(
         step_hash = fingerprints.hashes[step_id]
         step_expl = StepCacheExplanation(step_id=step_id, step_hash=step_hash, status="miss")
 
-        for name, manager in tiers:
-            if manager.has_checkpoint(step_id):
-                step_expl.status = "hit"
-                step_expl.tier = name
-                break
-            if manager.has_marker(step_id):
-                step_expl.status = "marker-hit"
-                step_expl.tier = name
-                break
+        _probe(step_expl, tiers)
+        # An earlier entry a run recorded at another hash no longer serves.
+        moved = any(
+            manager.aliased_to(step_id, legacy[step_id]) not in (None, step_hash)
+            for _name, manager in tiers
+            if step_id in legacy
+        )
+        if step_expl.status == "miss" and step_id in legacy and not moved:
+            _probe(step_expl, earlier_tiers)
+            step_expl.earlier_rule = step_expl.status != "miss"
 
         if step_expl.status == "miss":
             candidates = [
@@ -286,3 +309,19 @@ def explain_cache(
         explanation.steps.append(step_expl)
 
     return explanation
+
+
+def _probe(
+    step_expl: StepCacheExplanation, tiers: list[tuple[str, CheckpointManager]]
+) -> None:
+    """Mark ``step_expl`` a hit in the first tier holding its entry or marker."""
+    step_id = step_expl.step_id
+    for name, manager in tiers:
+        if manager.has_checkpoint(step_id):
+            step_expl.status = "hit"
+            step_expl.tier = name
+            return
+        if manager.has_marker(step_id):
+            step_expl.status = "marker-hit"
+            step_expl.tier = name
+            return

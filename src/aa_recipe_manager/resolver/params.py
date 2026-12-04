@@ -8,6 +8,8 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from aa_recipe_manager.model.types import Step
 
 # Matches a full string that is a single step-output reference: ${step_id.output_name}
@@ -33,6 +35,28 @@ def parse_ref(value: Any) -> tuple[str, str] | None:
     if match and match.group(1) != "inputs":
         return match.group(1), match.group(2)
     return None
+
+
+def effective_inputs(
+    declarations: Mapping[str, Any], passed: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The value a run uses for each input: the one passed, else the default.
+
+    Args:
+        declarations: The recipe's input declarations, by name.
+        passed: The values a run passes, as from a run config or ``--input``.
+
+    Returns:
+        Each declared default that is not None, then the passed values over
+        them.
+    """
+    values = {
+        name: declaration.default
+        for name, declaration in declarations.items()
+        if getattr(declaration, "default", None) is not None
+    }
+    values.update(passed or {})
+    return values
 
 
 def parse_input_ref(value: Any) -> str | None:

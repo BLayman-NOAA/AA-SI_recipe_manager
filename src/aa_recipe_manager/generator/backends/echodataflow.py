@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from aa_recipe_manager.generator.core import input_values
 from aa_recipe_manager.generator.echodataflow.plan import (
     UnsupportedRecipeError,
     plan_flow,
@@ -40,7 +41,9 @@ class EchodataflowBackend:
             dag: The recipe's DAG.
             resolved_deps: Its resolved dependencies, for requirements.txt.
             output_path: Folder to write into, created if missing.
-            options: Unused; accepted for the backend protocol.
+            options: ``input_values``, given values for the recipe's inputs,
+                which become the flow parameters' defaults and the values in
+                the parameter config fragment; other keys are ignored.
 
         Returns:
             The path of the generated module.
@@ -48,6 +51,7 @@ class EchodataflowBackend:
         Raises:
             UnsupportedRecipeError: If the recipe cannot be compiled faithfully.
         """
+        dag = _with_input_defaults(dag, (options or {}).get("input_values"))
         slug = flow_slug(dag.recipe.name)
         required = required_inputs(dag)
         source = render_flow_module(dag, plan_flow(dag), slug, required)
@@ -68,3 +72,21 @@ class EchodataflowBackend:
         for name, text in sidecars.items():
             (output_path / name).write_text(text, encoding="utf-8")
         return module
+
+
+def _with_input_defaults(
+    dag: PipelineDAG, given: dict[str, Any] | None
+) -> PipelineDAG:
+    """A copy of the DAG whose inputs default to the given values.
+
+    A required input given a value is then a parameter with that default.
+    """
+    if not given:
+        return dag
+    values = input_values(dag.recipe, given)
+    inputs = {
+        name: decl.model_copy(update={"default": values[name]})
+        for name, decl in dag.recipe.inputs.items()
+    }
+    recipe = dag.recipe.model_copy(update={"inputs": inputs})
+    return dag.model_copy(update={"recipe": recipe})

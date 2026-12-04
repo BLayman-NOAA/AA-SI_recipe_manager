@@ -166,3 +166,23 @@ def derive_instance_hash(base_hash: str, discriminator: dict[str, Any]) -> str:
     """Content-address one instance as ``H(base_step_hash + discriminator)``."""
     payload = json.dumps(discriminator, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(f"{base_hash}\x00{payload}".encode()).hexdigest()
+
+
+def choose_instance_address(
+    current: str, earlier: str | None, current_held: bool, earlier_held: bool
+) -> str:
+    """The address one instance of a fanned out step is read and written at.
+
+    The address from the step's current hash, unless only the one from its
+    hash under the earlier pipeline input rule holds an entry.
+
+    Args:
+        current: The address from the step's current hash.
+        earlier: The address from its earlier-rule hash, None when the rules
+            agree.
+        current_held: Whether a cache tier holds ``current``.
+        earlier_held: Whether a cache tier holds ``earlier``.
+    """
+    if earlier is not None and earlier_held and not current_held:
+        return earlier
+    return current

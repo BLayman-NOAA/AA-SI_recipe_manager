@@ -362,6 +362,19 @@ def test_choose_create_and_save_are_limited_to_the_roots(client, config, tmp_pat
     assert not (root / "flat.config.yaml").exists()
 
 
+def test_choosing_a_remote_url_is_400(client, config, tmp_path):
+    root = recipe_root(config, tmp_path, "flat.yaml")
+    session = open_recipe(client, root / "flat.yaml")
+
+    refused = choose(client, session["id"], "gs://bucket/run.config.yaml")
+
+    assert refused.status_code == 400
+    assert "is a remote URL; choose a local path." in refused.json()["message"]
+    unchanged = client.get(f"/api/sessions/{session['id']}").json()
+    assert unchanged["run_config"]["chosen"] is None
+    assert unchanged["version"] == session["version"]
+
+
 def test_stale_version_is_409(client, config, tmp_path):
     root = recipe_root(config, tmp_path, "flat.yaml")
     (root / "flat.config.yaml").write_text("inputs: {factor: 4}\n", encoding="utf-8")

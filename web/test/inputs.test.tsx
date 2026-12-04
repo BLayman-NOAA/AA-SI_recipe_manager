@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { fieldFile } from '../src/api/fields';
+import { fieldFile, sourceTitle } from '../src/api/fields';
 import { groupByDocument, type Graph } from '../src/api/graph';
 import type { InputField, Problem } from '../src/api/models';
 import { controlFor, formValues, inputProblems, parseDraft } from '../src/inputs/inputForm';
@@ -36,6 +36,9 @@ describe('InputsForm', () => {
     expect(field).toHaveValue(2);
     const head = field.closest('.rc-field')!;
     expect(head.querySelector('.rc-badge-session')).toHaveTextContent('session');
+    expect(sourceTitle('session')).toBe(
+      'Changed in this session, not saved. File > Save writes it into the recipe, unless the run config file sets this input, the recipe declares it required, or the session does not edit the file that declares it.',
+    );
     // The run config reads as the diagram and the inspector name it.
     const k = screen.getByLabelText('k').closest('.rc-field')!;
     expect(k.querySelector('.rc-badge-config')).toHaveTextContent(/^run config$/);

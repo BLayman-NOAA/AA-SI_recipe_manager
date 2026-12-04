@@ -30,7 +30,7 @@ from aa_recipe_manager.parser.yaml_reader import (
     _is_include_entry,
     _resolve_include_path,
 )
-from aa_recipe_manager.resolver.params import resolve_input_refs
+from aa_recipe_manager.resolver.params import effective_inputs, resolve_input_refs
 from aa_recipe_manager.storage import is_remote_url
 
 if TYPE_CHECKING:
@@ -155,8 +155,8 @@ class PathUses:
     input with a ``fingerprint_mode`` other than ``off`` contributes a
     location free listing, and its value is replaced by a placeholder in the
     step's top level value dicts. Every other string in a step's wiring,
-    params, resolved params and explicit pipeline inputs is hashed as
-    written.
+    params and resolved params is hashed as written, and so is the value of a
+    pipeline input the wiring references.
 
     Attributes:
         hashed: The strings hashed as written, nested ones included.
@@ -180,11 +180,7 @@ class PathUses:
             registry: Where the steps' specs come from.
             inputs: Explicit input values, as for a run.
         """
-        explicit = dict(inputs or {})
-        values = {
-            n: d.default for n, d in recipe.inputs.items() if d.default is not None
-        }
-        values.update(explicit)
+        values = effective_inputs(recipe.inputs, inputs)
         hashed: list[str] = []
         fingerprinted: set[str] = set()
         for step in recipe.steps:
@@ -195,7 +191,18 @@ class PathUses:
             for value in resolved.values():
                 _strings(value, texts.append)
             referenced = {name for text in texts for name in _INPUT_REF.findall(text)}
-            pipeline = {name: explicit.get(name) for name in referenced}
+            wiring: list[str] = []
+            for value in step.inputs.values():
+                _strings(value, wiring.append)
+            by_value = {name for text in wiring for name in _INPUT_REF.findall(text)}
+            by_value |= {
+                name
+                for name in referenced
+                if getattr(recipe.inputs.get(name), "fingerprint_mode", "off") != "off"
+            }
+            # As _step_fingerprint records them: by value for wiring and
+            # fingerprinted inputs, not at all for the rest.
+            pipeline = {name: values.get(name) for name in referenced & by_value}
             try:
                 spec = step_spec(step, registry)
             except SpecNotFoundError:
@@ -206,7 +213,7 @@ class PathUses:
                 if declaration.fingerprint_mode != "off"
             ]
             read += [
-                pipeline[name]
+                values.get(name)
                 for name in referenced
                 if getattr(recipe.inputs.get(name), "fingerprint_mode", "off") != "off"
             ]
@@ -369,13 +376,17 @@ def rebase_run_config(
     old_dir: Path,
     new_dir: Path,
     path_inputs: set[str],
+    *,
+    config_dir: Path | None = None,
 ) -> list[Rewrite]:
     """Rewrite a run config's relative local folders and path inputs.
 
     ``user_cache_dir``, ``survey_cache_dir``, ``temp_dir`` and
     ``outputs_dir`` are rebased, and each ``inputs`` value named in
-    ``path_inputs``. Storage options, executor settings and remote values
-    are left alone.
+    ``path_inputs``. Relative ``spec_dirs`` entries, which resolve against
+    the config file's own folder, are rebased from ``config_dir`` to the
+    document's folder. Storage options, executor settings, ``contrib:``
+    entries and remote values are left alone.
 
     Args:
         document: The config's document (a clone for the copy).
@@ -383,6 +394,8 @@ def rebase_run_config(
         new_dir: The folder they must resolve against.
         path_inputs: Names of the inputs to rebase: those the recipe
             declares ``type: path``.
+        config_dir: The folder of the original config file; ``old_dir``
+            when None.
 
     Returns:
         The rewrites made.
@@ -402,6 +415,14 @@ def rebase_run_config(
         new, absolute = rebase(value, old_dir, new_dir)
         if new != value:
             changes.append((key, Rewrite(where, value, new, absolute)))
+    entries = data.get("spec_dirs")
+    for index, value in enumerate(entries if isinstance(entries, list) else []):
+        if not isinstance(value, str) or value.startswith("contrib:"):
+            continue
+        new, absolute = rebase(value, config_dir or old_dir, document.path.parent)
+        if new != value:
+            rewrite = Rewrite(f"spec_dirs[{index}]", value, new, absolute)
+            changes.append((("spec_dirs", index), rewrite))
     _apply(document, changes)
     return [rewrite for _, rewrite in changes]
 

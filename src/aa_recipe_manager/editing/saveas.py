@@ -26,6 +26,7 @@ from aa_recipe_manager.config import (
     discover_config_path,
     load_run_config,
     recipe_config_candidate,
+    resolve_spec_dirs,
 )
 from aa_recipe_manager.editing.document import RecipeDocument, write_atomic
 from aa_recipe_manager.editing.errors import TargetExists, WorkspaceError
@@ -240,12 +241,16 @@ def plan_elsewhere(
     original's hashes with those of a recipe built from the rebased copies.
 
     Raises:
-        WorkspaceError: A file to write is one of this recipe's, or the
-            target is a run config.
+        WorkspaceError: A file to write is one of this recipe's, the target
+            is a run config, or the spec libraries do not load.
     """
     from aa_recipe_manager.registry.loader import load_registry, recipe_ops
 
-    registry = load_registry(recipe_ops(workspace.recipe))
+    spec_dirs = workspace.spec_dirs
+    try:
+        registry = load_registry(recipe_ops(workspace.recipe), spec_dirs)
+    except (FileNotFoundError, ValueError) as exc:
+        raise WorkspaceError(f"The spec libraries do not load: {exc}") from exc
     old_dir, new_dir = workspace.base_dir, target.parent
     documents = workspace.live_documents()
     places = [target, *(new_dir / workspace.label(d) for d in documents[1:])]
@@ -295,7 +300,9 @@ def plan_elsewhere(
         config_copy = RecipeDocument.from_text(
             original.text, config_target, newline=original.newline, bom=original.bom
         )
-        done = rebase_run_config(config_copy, old_dir, new_dir, names)
+        done = rebase_run_config(
+            config_copy, old_dir, new_dir, names, config_dir=source.parent
+        )
         _record(result, config_target.name, done)
 
     moved = {
@@ -304,13 +311,20 @@ def plan_elsewhere(
     }
     if config_copy is not None:
         after_inputs = _text_inputs(config_copy.text, moved)
+        after_spec_dirs = _text_spec_dirs(config_copy.text, new_dir)
     elif source is not None and not _belongs_to_recipe(source):
         after_inputs = _run_inputs(source, moved)
+        after_spec_dirs = spec_dirs
     else:
         after_inputs = dict(moved)
-    before = _hashes(recipe, original_inputs, old_dir)
+        after_spec_dirs = []
+    before = _hashes(recipe, original_inputs, old_dir, spec_dirs)
     copy_recipe = _clone_recipe(clones, target)
-    after = None if copy_recipe is None else _hashes(copy_recipe, after_inputs, new_dir)
+    after = (
+        None
+        if copy_recipe is None
+        else _hashes(copy_recipe, after_inputs, new_dir, after_spec_dirs)
+    )
     if before is None or after is None:
         result.rehashed = None
     else:
@@ -465,8 +479,26 @@ def _text_inputs(text: str, inputs: dict[str, Any]) -> dict[str, Any] | None:
     return {**loaded, **inputs}
 
 
+def _text_spec_dirs(text: str, folder: Path) -> list[str]:
+    """A run config text's ``spec_dirs``, relative ones joined onto ``folder``.
+
+    Empty when the text holds no list of folders.
+    """
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return []
+    entries = (data.get("spec_dirs") if isinstance(data, dict) else None) or []
+    if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+        return []
+    return resolve_spec_dirs(entries, folder)
+
+
 def _hashes(
-    recipe: Recipe, inputs: dict[str, Any] | None, base_dir: Path
+    recipe: Recipe,
+    inputs: dict[str, Any] | None,
+    base_dir: Path,
+    spec_dirs: list[str | Path],
 ) -> dict[str, str] | None:
     """Step hashes from ``base_dir``, or None when they cannot be computed.
 
@@ -479,7 +511,9 @@ def _hashes(
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
-            found = step_hashes(recipe, inputs=inputs, base_dir=base_dir)
+            found = step_hashes(
+                recipe, inputs=inputs, base_dir=base_dir, spec_dirs=spec_dirs
+            )
     except Exception as exc:  # missing data, no credentials, an invalid recipe
         logger.debug("Step hashes from %s failed: %s", base_dir, exc)
         return None

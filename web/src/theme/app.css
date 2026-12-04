@@ -80,17 +80,153 @@ pre {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
-.rc-saveas-section {
+.rc-saveas-section,
+.rc-export-section {
   margin-bottom: 8px;
 }
 
-.rc-saveas-report {
+.rc-saveas-report,
+.rc-export-report {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--rc-line);
+}
+
+.rc-path-row {
+  display: flex;
+  gap: 6px;
+}
+
+.rc-path-row .rc-button {
+  flex: none;
+}
+
+/* Choices shown as cards, each a radio with a title and a note. */
+
+.rc-choice-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.rc-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--rc-button-line);
+  border-radius: 4px;
+  background: var(--rc-button);
+  cursor: pointer;
+}
+
+.rc-choice-card:hover:not(:has(input:disabled)) {
+  border-color: var(--rc-accent);
+}
+
+.rc-choice-card:has(input:checked) {
+  border-color: var(--rc-accent);
+  background: color-mix(in srgb, var(--rc-accent) 18%, var(--rc-raised));
+}
+
+.rc-choice-card:has(input:disabled) {
+  border-color: var(--rc-line);
+  background: none;
+  cursor: default;
+}
+
+.rc-choice-card input {
+  margin: 2px 0 0;
+}
+
+.rc-choice-title {
+  display: block;
+  font-weight: 600;
+}
+
+.rc-choice-card:has(input:disabled) .rc-choice-title {
+  color: var(--rc-faint);
+}
+
+.rc-choice-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--rc-muted);
+  font-size: 12px;
+}
+
+/* The folder browser under a path field. */
+
+.rc-folder-browser {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--rc-line);
+  border-radius: 4px;
+  background: var(--rc-bg);
+}
+
+.rc-folder-trail {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.rc-folder-sep {
+  margin: 0 4px;
+  color: var(--rc-faint);
+}
+
+.rc-folder-list {
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.rc-folder-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px;
+}
+
+.rc-folder-entry {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 4px;
+  margin: 0 -4px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rc-folder-entry:hover {
+  background: var(--rc-panel);
+}
+
+.rc-folder-file {
+  color: var(--rc-faint);
+}
+
+.rc-folder-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  opacity: 0.7;
+}
+
+.rc-folder-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
 }
 
 /* Inspector edit forms. */
@@ -299,4 +435,21 @@ details.rc-info[open] > summary {
   border-radius: 50%;
   background: currentColor;
   vertical-align: middle;
+}
+
+/* Options that belong to the choice above them, set in under it. */
+
+.rc-suboptions {
+  margin: 0 0 12px 20px;
+  padding: 6px 0 2px 12px;
+  border-left: 2px solid var(--rc-accent);
+}
+
+.rc-suboptions .rc-check {
+  margin-bottom: 2px;
+  color: var(--rc-fg);
+}
+
+.rc-suboptions .rc-row-sub {
+  margin: 0 0 4px 22px;
 }

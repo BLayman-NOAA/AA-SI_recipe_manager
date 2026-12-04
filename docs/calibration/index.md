@@ -46,7 +46,18 @@ pulse length, transmit power and the rest. Matches are exact unless
   you do not want and re-run; `interactive` asks on the terminal; `report`
   returns the conflicts for a caller to resolve with `calibration_choices`,
   which can also average several candidates, or merge calibrations made with
-  different spheres the way the EK80 software does.
+  different spheres the way the EK80 software does. Each candidate is shown
+  with its sphere and the frequencies it covers.
+
+Nothing is refused on scientific grounds; what stands out is returned on each
+step's `warnings` output for a person to weigh. Standardizing warns when a
+sphere is large for a channel's frequencies (`sphere_size`) or close to one of
+its target strength nulls (`near_null`), and notes each
+part of an FM channel's band with no values (`coverage_gap`). The mapping
+warns when an average combines different spheres (`different_spheres`), when
+combined calibrations differ by more than 0.5 dB in gain where they overlap
+(`overlap_difference`), and when a merge leaves part of the band uncovered
+(`merge_hole`).
 
 `calibration_provenance.yaml` records, for every channel, which calibration
 was applied over which stretch of time and why.

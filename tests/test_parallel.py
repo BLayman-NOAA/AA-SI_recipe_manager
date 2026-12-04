@@ -15,7 +15,10 @@ import pytest
 
 from aa_recipe_manager.exceptions import RecipeValidationError
 from aa_recipe_manager.executor import SequentialExecutor
-from aa_recipe_manager.generator.backends.notebook import NotebookBackend
+from aa_recipe_manager.generator.backends.notebook import (
+    NotebookBackend,
+    mapped_chain_code,
+)
 from aa_recipe_manager.model.types import (
     CustomSpec,
     Dependency,
@@ -822,6 +825,150 @@ def test_map_over_notebook_emits_loop(helpers, tmp_path):
     assert "out.append(_iter_out)" in code
     # collector reads the accumulated list
     assert "collect_sum(values=out)" in code
+
+
+def test_map_over_notebook_gives_each_member_its_own_loop_cell(
+    helpers, tmp_path, monkeypatch
+):
+    producer, mapped, collector = _map_pipeline(
+        _step(
+            "merge", "collect_sum", inputs={"values": "${twice.out}"},
+            in_ports={"values": _MANY}, out_ports={"total": _INT},
+            output_map={"total": "__return__"}, collect="${twice.out}",
+        )
+    )
+    twice = _step(
+        "twice", "scale",
+        inputs={"x": "${proc.out}"},
+        in_ports={"x": _INT}, out_ports={"out": _INT},
+        output_map={"out": "__return__"},
+        map_over="${seg.items}",
+    )
+    steps = [producer, mapped, twice, collector]
+    code = _generate_code_cells(steps, tmp_path)
+    loops = [src for src in code if "for _" in src and "items" in src]
+    assert len(loops) == 2
+    assert loops[0].startswith("proc_out = []\nfor _item in items:\n")
+    assert "for _i, _item in enumerate(items):\n" in loops[1]
+    assert "x=proc_out[_i]" in loops[1]
+
+    monkeypatch.chdir(tmp_path)
+    namespace: dict[str, Any] = {}
+    for src in code:
+        if "save_recipe" in src or "_provenance" in src:
+            continue
+        exec(src, namespace)
+    # make_list -> [10, 20, 30]; inc -> [11, 21, 31]; scale -> [22, 42, 62]
+    assert namespace["twice_out"] == [22, 42, 62]
+    assert namespace["total"] == 126
+    assert _run(steps).outputs["merge"]["total"] == 126
+
+
+def _none_chain_steps() -> list[Step]:
+    """seg -> select (None for the first item) -> compute, both per item."""
+    producer = _step(
+        "seg", "make_list",
+        out_ports={"items": _LIST}, output_map={"items": "__return__"},
+    )
+    select = _step(
+        "select", "keep_above",
+        inputs={"x": "${_item}"},
+        in_ports={"x": _INT}, out_ports={"out": _INT},
+        output_map={"out": "__return__"},
+        map_over="${seg.items}",
+    )
+    compute = _step(
+        "compute", "inc",
+        inputs={"x": "${select.out}"},
+        in_ports={"x": _INT}, out_ports={"out": _INT},
+        output_map={"out": "__return__"},
+        map_over="${seg.items}",
+    )
+    return [producer, select, compute]
+
+
+def _exec_cells(code: list[str]) -> dict[str, Any]:
+    namespace: dict[str, Any] = {}
+    for src in code:
+        if "save_recipe" in src or "_provenance" in src:
+            continue
+        exec(src, namespace)
+    return namespace
+
+
+def test_map_over_notebook_skips_a_member_whose_chain_input_is_none(
+    helpers, tmp_path, monkeypatch
+):
+    steps = _none_chain_steps()
+    code = _generate_code_cells(steps, tmp_path)
+    loops = [src for src in code if "for _" in src and "items" in src]
+    assert loops[0] == (
+        "select_out = []\n"
+        "for _item in items:\n"
+        "    _iter_select_out = keep_above(x=_item)\n"
+        "    select_out.append(_iter_select_out)"
+    )
+    assert loops[1] == (
+        "compute_out = []\n"
+        "for _i, _item in enumerate(items):\n"
+        "    if select_out[_i] is None:\n"
+        "        _iter_compute_out = None\n"
+        "    else:\n"
+        "        _iter_compute_out = inc(x=select_out[_i])\n"
+        "    compute_out.append(_iter_compute_out)"
+    )
+
+    monkeypatch.chdir(tmp_path)
+    namespace = _exec_cells(code)
+    assert [kw["x"] for name, kw in helpers.call_log if name == "inc"] == [20, 30]
+    outputs = _run(steps).outputs
+    assert namespace["select_out"] == outputs["select"]["out"] == [None, 20, 30]
+    assert namespace["compute_out"] == outputs["compute"]["out"] == [None, 21, 31]
+
+
+def test_sweep_notebook_skips_a_member_whose_chain_input_is_none(
+    helpers, tmp_path, monkeypatch
+):
+    producer, select, compute = _none_chain_steps()
+    compute = _step(
+        "compute", "scale",
+        inputs={"x": "${select.out}"},
+        in_ports={"x": _INT}, out_ports={"out": _INT},
+        param_decls={"factor": ParamDeclaration(type="int")},
+        output_map={"out": "__return__"},
+        map_over="${seg.items}",
+        sweep=SweepDeclaration(param_lists={"factor": [2, 3]}, mode="zip"),
+    )
+    # The executor refuses a sweep inside a chain of several steps; the loop
+    # is written all the same.
+    steps = [producer, select, compute]
+    code = _generate_code_cells(steps, tmp_path)
+    (loop,) = [src for src in code if "for _sweep" in src]
+    assert (
+        "        if _iter_select_out is None:\n"
+        "            _iter_compute_out = None\n"
+        "        else:\n"
+        "            _iter_compute_out = scale(x=_iter_select_out, "
+        "factor=_sweep['factor'])\n"
+        "        compute_out.append(_iter_compute_out)"
+    ) in loop
+    assert "if _item is None" not in loop
+
+    monkeypatch.chdir(tmp_path)
+    namespace = _exec_cells(code)
+    assert namespace["compute_out"] == [None, None, 40, 60, 60, 90]
+    assert [kw["x"] for name, kw in helpers.call_log if name == "scale"] == [
+        20, 20, 30, 30,
+    ]
+
+    dag = build_dag(_recipe(steps), Registry(), check_versions=False)
+    (chain,) = group_mapped_chains(dag)
+    members = [dag.nodes[mid] for mid in chain.member_ids]
+    names = {(mid, "out"): f"{mid}_out" for mid in chain.member_ids}
+    plain = mapped_chain_code(chain, members, names, {
+        f"{MOD}.keep_above": "keep_above", f"{MOD}.scale": "scale",
+    })
+    assert not any("is None" in line for line in plain.bodies["compute"])
 
 
 def test_sweep_notebook_emits_loop(helpers, tmp_path):

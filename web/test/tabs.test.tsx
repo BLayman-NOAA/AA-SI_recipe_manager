@@ -161,8 +161,8 @@ describe('the tab strip', () => {
     expect(screen.getAllByRole('tab')).toEqual([survey, dive]);
     expect(survey).toHaveAttribute('aria-selected', 'true');
     expect(dive).toHaveAttribute('aria-selected', 'false');
-    await waitFor(() => expect(within(dive).getByTitle('Unsaved edits')).toHaveTextContent('*'));
-    expect(within(survey).queryByTitle('Unsaved edits')).toBeNull();
+    await waitFor(() => expect(within(dive).getByTitle('Unsaved changes')).toHaveTextContent('*'));
+    expect(within(survey).queryByTitle('Unsaved changes')).toBeNull();
     expect(screen.getByRole('button', { name: 'Close demo_survey_sv' })).toBeInTheDocument();
 
     await user.click(dive);

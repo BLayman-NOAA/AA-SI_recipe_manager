@@ -65,6 +65,27 @@ def yaml_value(text: str, option: str) -> Any:
     return text if isinstance(value, (date, datetime)) else value
 
 
+#: Declared input types whose values are text, kept as typed.
+TEXT_TYPES = ("str", "string", "path")
+
+
+def typed_input(text: str, declared: str | None, option: str = "--input") -> Any:
+    """Read an input VALUE as a run config's YAML would hold it for its type.
+
+    A text input (``str``, ``path``) or one not declared keeps the text as
+    typed; any other is read as YAML, and a whole number for a ``float``
+    becomes a float.
+
+    Raises:
+        ValueError: The text is not valid YAML.
+    """
+    from aa_recipe_manager.editing.operations import typed_value
+
+    if declared is None or declared in TEXT_TYPES:
+        return text
+    return typed_value(yaml_value(text, option), declared)
+
+
 def finite_value(text: str, option: str) -> Any:
     """Read a VALUE as ``yaml_value`` does, refusing NaN and infinity.
 

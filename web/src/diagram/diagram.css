@@ -1065,21 +1065,32 @@
 /* Where a node is in the run: waiting, running, then done, at its bottom right. */
 .rc-run-status {
   top: auto;
-  bottom: -12px;
+  bottom: -14px;
 }
 
 .rc-run-status .rc-run-mark {
   box-sizing: border-box;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border-radius: 50%;
 }
 
+.rc-run-status .rc-run-waiting,
+.rc-run-status .rc-run-done {
+  border-width: 2px;
+}
+
 .rc-run-status svg {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
+}
+
+/* The clock's hands fill the ring, which is its face. */
+.rc-run-status .rc-run-waiting svg {
+  width: 22px;
+  height: 22px;
 }
 
 .rc-run-mark {
@@ -1124,10 +1135,10 @@
   opacity: 0.8;
 }
 
-/* Still and muted, so the spinner is the one thing that moves. */
+/* Still, so the spinner is the one thing that moves. */
 .rc-run-waiting {
-  border-style: dashed;
-  color: var(--rc-muted);
+  border-color: var(--rc-fg);
+  color: var(--rc-fg);
 }
 
 .rc-run-done {
@@ -1273,6 +1284,11 @@
   color: var(--rc-muted);
 }
 
+.rc-key-waiting {
+  border: 1px solid var(--rc-fg);
+  color: var(--rc-fg);
+}
+
 .rc-key-done {
   border: 1px solid var(--rc-ok);
   color: var(--rc-ok);
@@ -1283,6 +1299,11 @@
   width: 8px;
   height: 8px;
   fill: currentColor;
+}
+
+.rc-key-waiting svg {
+  width: 10px;
+  height: 10px;
 }
 
 .rc-key-pruned {
@@ -1327,4 +1348,9 @@
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--rc-warning) 70%, transparent),
     0 0 0 7px color-mix(in srgb, var(--rc-survey) 28%, transparent);
+}
+
+/* The minimap toggle while the minimap shows. */
+.react-flow__controls-button.rc-minimap-on {
+  color: var(--rc-accent);
 }

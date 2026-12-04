@@ -20,7 +20,12 @@ import { isActiveRun } from './models';
 import type {
   ArtifactJson,
   EditResponse,
+  ExportContentRequest,
+  ExportContentResponse,
+  ExportRequest,
+  ExportResponse,
   FileText,
+  FolderListing,
   Health,
   OpCatalog,
   Preview,
@@ -43,6 +48,8 @@ import type {
 export const queryKeys = {
   health: ['health'] as const,
   recipes: ['recipes'] as const,
+  /** A server folder's listing; null lists the recipe roots. */
+  folder: (path: string | null) => ['folder', path] as const,
   ops: ['ops'] as const,
   sessions: ['sessions'] as const,
   session: (sid: string) => ['session', sid] as const,
@@ -99,6 +106,15 @@ export function useRecipes() {
   return useQuery({
     queryKey: queryKeys.recipes,
     queryFn: () => apiGet<RecipesResponse>('/api/recipes'),
+  });
+}
+
+/** What a folder under a recipe root holds; null lists the roots. A 4xx is not retried. */
+export function useFolder(path: string | null) {
+  return useQuery({
+    queryKey: queryKeys.folder(path),
+    queryFn: () => apiGet<FolderListing>(path === null ? '/api/folders' : `/api/folders?path=${encodeURIComponent(path)}`),
+    retry: (failures, error) => !isClientError(error) && failures < 2,
   });
 }
 
@@ -502,6 +518,27 @@ export function useSaveAs(sid: string | null) {
       void client.invalidateQueries({ queryKey: queryKeys.sessions });
       void client.invalidateQueries({ queryKey: queryKeys.recipes });
     },
+  });
+}
+
+/**
+ * Export the recipe as it is now as a notebook, script or echodataflow flow,
+ * or with `dry_run` report what that would write. The session does not change.
+ */
+export function useExport(sid: string | null) {
+  return useMutation({
+    mutationKey: ['export'],
+    mutationFn: (request: ExportRequest) =>
+      apiSend<ExportResponse>('POST', `${sessionPath(sid ?? '')}/export`, request),
+  });
+}
+
+/** The export's files as text, for the browser to save on this computer. Nothing is written on the server. */
+export function useExportContent(sid: string | null) {
+  return useMutation({
+    mutationKey: ['export', 'content'],
+    mutationFn: (body: ExportContentRequest) =>
+      apiSend<ExportContentResponse>('POST', `${sessionPath(sid ?? '')}/export/content`, body),
   });
 }
 

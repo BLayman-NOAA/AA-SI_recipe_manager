@@ -22,7 +22,7 @@ from aa_recipe_manager.executor.checkpoint import (
 )
 from aa_recipe_manager.executor.engine.context import build_run_context
 from aa_recipe_manager.executor.engine.tasks import instance_cache_readable
-from aa_recipe_manager.parallel import derive_instance_hash, group_mapped_chains
+from aa_recipe_manager.parallel import group_mapped_chains
 from aa_recipe_manager.preview import Prober, chain_discriminators, source_label
 from aa_recipe_manager.storage import StorageLocation, is_remote_url
 
@@ -391,11 +391,10 @@ def _find_instances(
     result.instances = n
     if not n or not instance_cache_readable(dag.nodes[step_id], result.step_hash):
         return
-    instance_hashes = [
-        derive_instance_hash(result.step_hash, d) for d in discriminators
-    ]
     probe = Prober(store, limit)
-    held, _listed = probe.instances_held(step_id, instance_hashes)
+    instance_hashes, held, _listed = probe.instance_addresses(
+        step_id, result.step_hash, discriminators
+    )
     result.held_by = [t for t in probe.tiers if all(held[t])]
 
     def read(i: int) -> tuple[str, CheckpointManager, _StepCacheMeta] | None:

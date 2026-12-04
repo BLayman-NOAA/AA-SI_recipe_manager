@@ -218,7 +218,7 @@
     from aa_si_utils.utils import compute_transducer_depth
     from echopype.consolidate import add_depth
     from aa_si_utils.utils import crop_range_samples
-    from echopype.consolidate import add_splitbeam_angle
+    from aa_si_utils.utils import add_splitbeam_angle
     from aa_si_utils.seabed import detect_seafloor_phase
     from aa_si_utils.utils import create_seafloor_mask
     from aa_si_utils.utils import create_surface_mask
@@ -235,7 +235,7 @@
     from aa_si_echogram_gl.ops import merge_echogram_pyramids
 
     # Inputs
-    noise_background_max = None  # TODO: set this value  # str
+    noise_background_max = None  # optional  # str
 
     # processing_lvl_0_user.yaml
 
@@ -284,6 +284,7 @@
     channel_count = _result['channel_count']
     skipped = _result['skipped']
     standardize_cal_single_channel_data = _result['single_channel_data']
+    standardize_cal_warnings = _result['warnings']
 
     # build_cal_mapping: Match each raw channel to its calibration data and save
     # the mapping files under mapping_files/.
@@ -305,6 +306,7 @@
     provenance_path = _result['provenance_path']
     conflicts = _result['conflicts']
     build_cal_mapping_single_channel_data = _result['single_channel_data']
+    build_cal_mapping_warnings = _result['warnings']
 
     # processing_lvl_1_per_file.yaml
 

@@ -1,5 +1,5 @@
 /**
- * The Run Config pane: the run config file the session uses and the recipes
+ * The Config pane: the run config file the session uses and the recipes
  * sharing it, Choose Config and Create Config, and a form over the file's
  * inputs and run settings that tries values in the session or saves them to
  * the file (FR-85, FR-86).
@@ -149,7 +149,7 @@ function ConfigFile({ sid, block }: { sid: string; block: RunConfigBlock }) {
 /** The badge of a field whose text differs from the file's value and is not saved yet. */
 function UnsavedBadge() {
   return (
-    <span className="rc-badge" title="Save to config file writes this change.">
+    <span className="rc-badge rc-badge-pending" title="Save to config file writes this change.">
       not saved
     </span>
   );
@@ -183,7 +183,7 @@ function ConfigInputRow({ field, edit, error, idPrefix, onEdit }: InputRowProps)
     badges.push(<span key="source" className={`rc-badge rc-badge-${source}`}>{sourceLabel(source)}</span>);
   }
   if (!field.inFile) badges.push(<span key="added" className="rc-badge">added</span>);
-  if (removed) badges.push(<span key="removed" className="rc-badge">removed on save</span>);
+  if (removed) badges.push(<span key="removed" className="rc-badge rc-badge-pending">removed on save</span>);
   if (isUnapplied(edit, field.inFile ? field.fileValue : undefined, (draft) => parseInput(field, draft))) {
     badges.push(<UnsavedBadge key="unsaved" />);
   }
@@ -440,7 +440,7 @@ function ConfigForm({ session }: { session: SessionDocument }) {
           />
         ))}
       </section>
-      <div className="rc-pane-toolbar">
+      <div className="rc-pane-toolbar rc-form-actions">
         <button
           type="button"
           className="rc-button"

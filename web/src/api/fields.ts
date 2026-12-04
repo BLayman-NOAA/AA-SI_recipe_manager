@@ -19,3 +19,12 @@ export function sourceLabel(source: string): string {
   if (source === 'unset') return 'unset: the steps use their own defaults';
   return source;
 }
+
+/** The tooltip of an input's value source badge, where the label needs one. */
+export function sourceTitle(source: string): string | undefined {
+  if (source === 'session') {
+    return 'Changed in this session, not saved. File > Save writes it into the recipe, unless the run config file sets this input, the recipe declares it required, or the session does not edit the file that declares it.';
+  }
+  if (source === 'config') return 'Set in the run config file; change it in the Config pane.';
+  return undefined;
+}

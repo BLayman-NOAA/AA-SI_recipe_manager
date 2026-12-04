@@ -2,11 +2,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { ApiError } from '../api/client';
-import { isActiveRun, type RunRecord } from '../api/models';
+import { hasUnsaved, isActiveRun, type RunRecord } from '../api/models';
 import { queryKeys, useRuns, useSession, useSessions } from '../api/queries';
 import { useEchogramStore } from '../echogram/store';
 import { useSessionStore } from '../state/session';
 import { closeTab, openTab, useTabs } from '../state/tabs';
+import { CLOSE_ICON } from './icons';
 
 export type TabStatus = 'none' | 'active' | 'completed' | 'failed' | 'stopped';
 
@@ -16,9 +17,6 @@ const STATUS_TEXT: Record<Exclude<TabStatus, 'none'>, string> = {
   failed: 'last run failed',
   stopped: 'last run stopped',
 };
-
-/** The close button's cross. */
-const CLOSE_ICON = 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z';
 
 /** The status a tab's dot shows, from the session's newest run. */
 export function tabStatus(runs: RunRecord[] | undefined): TabStatus {
@@ -63,7 +61,7 @@ function Tab({ sid, title, front }: TabProps) {
   const status = tabStatus(useRuns(sid).data);
   const missing = session.error instanceof ApiError && session.error.status === 404;
   const name = title ?? session.data?.title ?? sid;
-  const dirty = (session.data?.dirty.length ?? 0) > 0;
+  const dirty = session.data ? hasUnsaved(session.data) : false;
 
   useEffect(() => {
     if (missing) dropTab(sid);
@@ -90,7 +88,7 @@ function Tab({ sid, title, front }: TabProps) {
       >
         {name}
         {dirty && (
-          <span className="rc-session-tab-dirty" title="Unsaved edits">
+          <span className="rc-session-tab-dirty" title="Unsaved changes">
             *
           </span>
         )}

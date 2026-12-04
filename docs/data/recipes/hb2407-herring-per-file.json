@@ -574,6 +574,14 @@
           "disposed": false,
           "many": false,
           "semantic": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "The warnings standardize_calibration_files and build_calibration_mapping return, in that order: about the channels and their spheres, then about any combined records.",
+          "disposed": false,
+          "many": false,
+          "semantic": null
         }
       ]
     },
@@ -851,6 +859,18 @@
           "units": null,
           "description": "The encode_mode the compute_sv step passes to echopype, \"complex\" or \"power\". Set it together with waveform_mode, or leave both unset.",
           "default": null,
+          "set": false,
+          "value": null,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off"
+        },
+        {
+          "name": "omit_unset",
+          "type": "bool",
+          "units": null,
+          "description": "Leave out of cal_params every parameter the calibration gives no value for on any channel, so compute_sv uses the value the raw file records. Set true before ep_add_splitbeam_angle on EK80 data.",
+          "default": false,
           "set": false,
           "value": null,
           "required": false,
@@ -4186,6 +4206,17 @@
       "outputs": []
     },
     {
+      "id": "out:gen_cal_mapping.warnings",
+      "kind": "output",
+      "label": "gen_cal_mapping.warnings",
+      "type": "list",
+      "declared": false,
+      "from": {
+        "step": "gen_cal_mapping",
+        "output": "warnings"
+      }
+    },
+    {
       "id": "out:extract_cal_params.other_params",
       "kind": "output",
       "label": "extract_cal_params.other_params",
@@ -5092,6 +5123,15 @@
       "target_input": "y_axis_units",
       "label": "y_axis_units",
       "type": "str"
+    },
+    {
+      "source": "gen_cal_mapping",
+      "target": "out:gen_cal_mapping.warnings",
+      "kind": "exit",
+      "source_output": "warnings",
+      "target_input": null,
+      "label": "warnings",
+      "type": "list"
     },
     {
       "source": "extract_cal_params",

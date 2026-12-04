@@ -1,4 +1,5 @@
 import { useCurrentSession, useHealth } from '../api/queries';
+import { ExportDialog } from '../editing/ExportDialog';
 import { SaveAsDialog } from '../editing/SaveAsDialog';
 import { SaveDialog } from '../editing/SaveDialog';
 import { SurveyWarningDialog } from '../editing/SurveyWarningDialog';
@@ -77,6 +78,7 @@ export function ShellDialogs() {
   const session = useCurrentSession().data;
   if (session && open === 'save') return <SaveDialog session={session} onClose={close} />;
   if (session && open === 'saveAs') return <SaveAsDialog session={session} onClose={close} />;
+  if (session && open === 'export') return <ExportDialog session={session} onClose={close} />;
   if (session && open === null) return <SurveyWarningDialog sid={session.id} graph={session.graph} />;
   if (open === 'shortcuts') {
     return (

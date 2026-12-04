@@ -212,7 +212,7 @@ describe('paramOperations', () => {
     const session = paramOperations(bound, { n: { draft: '4' } }, { n: inputTarget('session', 3) });
     expect(session.operations).toEqual([]);
     expect(session.inputs).toEqual({ n: 4 });
-    // A run config value is changed in the Run Config pane, never here.
+    // A run config value is changed in the Config pane, never here.
     expect(paramOperations(bound, { n: { draft: '4' } }, { n: inputTarget('config', 3) }).operations).toEqual([]);
   });
 

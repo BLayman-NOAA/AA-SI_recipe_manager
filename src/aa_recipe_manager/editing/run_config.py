@@ -13,13 +13,18 @@ from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml.comments import CommentedMap
 
-from aa_recipe_manager.config import recipe_config_candidate
+from aa_recipe_manager.config import (
+    default_config_search_paths,
+    recipe_config_candidate,
+)
 from aa_recipe_manager.editing.document import RecipeDocument, _same, write_atomic
 from aa_recipe_manager.editing.errors import TargetExists
 from aa_recipe_manager.editing.operations import _delete_key, _fresh, _insert_key
 from aa_recipe_manager.parser.yaml_reader import _strip_ruamel_types
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from aa_recipe_manager.model.types import Recipe
 
 #: Run settings a config file can hold, in the order the template lists them.
@@ -55,16 +60,25 @@ def config_candidate(recipe_path: str | Path) -> Path:
     return recipe_config_candidate(recipe_path)
 
 
-def required_inputs(recipe: Recipe) -> list[tuple[str, str | None]]:
+def shared_candidates(folder: str | Path) -> list[Path]:
+    """The shared config files a run from ``folder`` falls back to, in order."""
+    return default_config_search_paths(folder)
+
+
+def required_inputs(
+    recipe: Recipe, spec_dirs: Sequence[str | Path] = ()
+) -> list[tuple[str, str | None]]:
     """``(name, description)`` of each input a run of the recipe must be given.
 
     These are the inputs dry-run reports as required: declared ``required:
-    true``, or feeding a required input port or param of a step.
+    true``, or feeding a required input port or param of a step. ``spec_dirs``
+    names extra spec library folders, as for a run.
     """
     from aa_recipe_manager.graph import required_inputs as graph_required_inputs
     from aa_recipe_manager.registry.loader import load_registry, recipe_ops
 
-    names = graph_required_inputs(recipe, load_registry(recipe_ops(recipe)))
+    registry = load_registry(recipe_ops(recipe), spec_dirs)
+    names = graph_required_inputs(recipe, registry)
     return [(name, recipe.inputs[name].description) for name in names]
 
 
@@ -94,13 +108,21 @@ def template(recipe_name: str, required: list[tuple[str, str | None]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def create(recipe: Recipe, recipe_path: str | Path, *, overwrite: bool = False) -> Path:
+def create(
+    recipe: Recipe,
+    recipe_path: str | Path,
+    *,
+    overwrite: bool = False,
+    spec_dirs: Sequence[str | Path] = (),
+) -> Path:
     """Write the recipe's own run config from the template.
 
     Args:
         recipe: The recipe, for its required inputs.
         recipe_path: The recipe's file; the config goes beside it.
         overwrite: Replace an existing file.
+        spec_dirs: Extra spec library folders, for the required inputs of
+            library ops.
 
     Returns:
         The file written.
@@ -111,7 +133,7 @@ def create(recipe: Recipe, recipe_path: str | Path, *, overwrite: bool = False) 
     target = config_candidate(recipe_path)
     if target.exists() and not overwrite:
         raise TargetExists(f"{target.name} exists already.", [target])
-    text = template(Path(recipe_path).name, required_inputs(recipe))
+    text = template(Path(recipe_path).name, required_inputs(recipe, spec_dirs))
     write_atomic(target, text.encode("utf-8"))
     return target
 

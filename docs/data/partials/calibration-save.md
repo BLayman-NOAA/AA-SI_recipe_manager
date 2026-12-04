@@ -142,9 +142,9 @@
     from aa_si_calibration.archive import save_calibration_archive
 
     # Inputs
-    single_channel_data = None  # TODO: set this value  # dict
-    mapping_dict = None  # TODO: set this value  # dict
-    provenance = None  # TODO: set this value  # dict
+    single_channel_data = None  # optional  # dict
+    mapping_dict = None  # optional  # dict
+    provenance = None  # optional  # dict
 
     # save_calibration: Write the finished calibration outputs (channel mapping,
     # provenance and one file per standardized channel) to a directory the survey

@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 from aa_recipe_manager.model.types import Implementation, Spec
 from aa_recipe_manager.registry.registry import Registry
@@ -130,7 +131,8 @@ def load_registry(
 
     Raises:
         FileNotFoundError: If a given folder does not exist.
-        ValueError: If two library files define the same needed op.
+        ValueError: If two library files define the same needed op, a needed
+            spec is invalid, or a library file is not valid YAML.
     """
     registry = load_builtin_registry()
     missing = sorted({op for op in ops if not registry.has_spec(op)})
@@ -197,12 +199,19 @@ def _read_spec_file(path: Path) -> Any:
     load, so a long running process such as the client server parses each
     file once. Each caller gets its own copy. Every parse uses its own YAML
     instance, because a ruamel parser is not safe to share between threads.
+
+    Raises:
+        ValueError: The file is not valid YAML.
     """
     stat = path.stat()
     stamp = (stat.st_mtime_ns, stat.st_size)
     cached = _parsed_specs.get(path)
     if cached is None or cached[0] != stamp:
         with open(path, encoding="utf-8") as f:
-            cached = (stamp, YAML().load(f))
+            try:
+                cached = (stamp, YAML().load(f))
+            except YAMLError as exc:
+                message = f"Spec file '{path}' is not valid YAML: {exc}"
+                raise ValueError(message) from exc
         _parsed_specs[path] = cached
     return copy.deepcopy(cached[1])

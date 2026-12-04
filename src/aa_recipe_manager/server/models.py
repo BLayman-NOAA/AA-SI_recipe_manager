@@ -106,11 +106,31 @@ class InputField(BaseModel):
         return yaml_nonfinite(value)
 
 
+class UnsavedInput(BaseModel):
+    """A session input value Save writes as the default in ``document``."""
+
+    name: str
+    document: str
+    default: Any
+    value: Any
+
+    @field_serializer("default", "value")
+    def _values(self, value: Any) -> Any:
+        return yaml_nonfinite(value)
+
+
 class InputsBlock(BaseModel):
-    """The declared inputs, and the values shown; NaN is sent as ``.nan``."""
+    """The declared inputs, and the values shown; NaN is sent as ``.nan``.
+
+    ``unsaved`` lists the session's values Save writes into the recipe;
+    ``kept`` names the session's values Save leaves, since the run config
+    file sets those inputs too.
+    """
 
     declared: list[InputField]
     values: dict[str, Any]
+    unsaved: list[UnsavedInput]
+    kept: list[str]
 
     @field_serializer("values")
     def _values(self, value: dict[str, Any]) -> dict[str, Any]:
@@ -313,6 +333,90 @@ class SaveAsResultModel(BaseModel):
 class SaveAsResponse(BaseModel):
     session: SessionResponse
     result: SaveAsResultModel
+
+
+#: The formats a recipe can be exported as.
+ExportFormat = Literal["notebook", "script", "echodataflow"]
+
+
+class ExportRequest(RequestBody):
+    """An export of the session's recipe as it is now, unsaved edits included.
+
+    A relative ``path`` is taken from the recipe's folder; null means the
+    default, beside the recipe. For ``echodataflow`` the path is a folder.
+    ``include_tracker`` adds the round trip tracker to a notebook; other
+    formats ignore it.
+    """
+
+    format: ExportFormat
+    path: str | None = None
+    overwrite: bool = False
+    dry_run: bool = False
+    include_tracker: bool = False
+
+
+class ExportResult(BaseModel):
+    """What an export wrote, or would write on a dry run.
+
+    ``target`` is the notebook or script, or the folder for echodataflow.
+    ``written`` lists every file, the main one first; ``existing`` the ones
+    already on disk. ``unsaved`` is whether the session has unsaved edits.
+    """
+
+    format: ExportFormat
+    target: str
+    written: list[str]
+    existing: list[str]
+    unsaved: bool
+
+
+class ExportResponse(BaseModel):
+    result: ExportResult
+
+
+class ExportContentRequest(RequestBody):
+    """The recipe as it is now, generated for the browser to save.
+
+    Nothing is written under a recipe root. ``include_tracker`` adds the
+    round trip tracker to a notebook; other formats ignore it.
+    """
+
+    format: ExportFormat
+    include_tracker: bool = False
+
+
+class ExportFile(BaseModel):
+    """One generated file: its name and its text."""
+
+    name: str
+    text: str
+
+
+class ExportContentResponse(BaseModel):
+    """The generated files of an export, for the browser to save.
+
+    ``name`` is the default file name of a notebook or script, or the flow's
+    folder name for echodataflow. ``files`` holds the one notebook or
+    script, or the flow module and its five sidecars, the module first.
+    """
+
+    format: ExportFormat
+    name: str
+    files: list[ExportFile]
+
+
+class FolderListing(BaseModel):
+    """What a folder under a recipe root holds, by name, sorted.
+
+    ``path`` is null when the recipe roots are listed instead, and ``parent``
+    is null then and at a root. Names that start with a dot are left out.
+    """
+
+    path: str | None
+    parent: str | None
+    folders: list[str]
+    files: list[str]
+    roots: list[str]
 
 
 class SetInputsRequest(RequestBody):

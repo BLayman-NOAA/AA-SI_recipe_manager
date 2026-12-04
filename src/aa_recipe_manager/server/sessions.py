@@ -7,13 +7,22 @@ Each session is a folder ``<state_dir>/sessions/<id>/`` holding
 ``history.jsonl`` and ``texts/`` (the copy's journal, so undo survives a
 restart) and ``runs/``. A session survives a browser reload and a server
 restart. The recipe files change only on Save and Save As.
+
+An input value set in the session is unsaved, like an edit: Save writes it as
+the default in the file that declares the input, and Revert drops it. A value
+of an input the run config file also sets stays in the session, since the
+file would set the input again after the save.
 """
 
 from __future__ import annotations
 
+import copy
+import functools
+import json
 import re
 import secrets
 import shutil
+import tempfile
 import threading
 import warnings
 from datetime import datetime, timezone
@@ -24,8 +33,15 @@ from aa_recipe_manager import api
 from aa_recipe_manager.editing import (
     HistoryEntry,
     Journal,
+    Operation,
     RecipeDocument,
     RecipeWorkspace,
+    SetRecipeInput,
+    TargetExists,
+    UnsetRecipeInput,
+    WorkspaceError,
+    check_input_value,
+    is_remote_url,
     operation_from_dict,
     run_config,
     typed_operations,
@@ -38,9 +54,12 @@ from aa_recipe_manager.server.errors import (
     StaleVersion,
 )
 from aa_recipe_manager.server.files import read_json, write_json
+from aa_recipe_manager.server.models import yaml_nonfinite
 from aa_recipe_manager.server.recipes import folder_recipes
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from aa_recipe_manager.editing import SyncResult
     from aa_recipe_manager.server.config import ServerConfig
     from aa_recipe_manager.server.recipes import ScanCache
@@ -101,6 +120,7 @@ class Session:
         self.fingerprint_cache: dict[tuple[str, str], Any] = {}
         self.scan_cache: ScanCache = {}
         self._shared: tuple[tuple[Any, ...], list[str]] | None = None
+        self._config_stamp: tuple[Any, ...] = ()
 
     @property
     def origin(self) -> Path:
@@ -109,6 +129,11 @@ class Session:
     @property
     def origin_dir(self) -> Path:
         return Path(self.record["origin_dir"])
+
+    @property
+    def spec_dirs(self) -> list[str]:
+        """The run config's spec library folders that exist."""
+        return self._run_config["spec_dirs"]
 
     def prepare(self) -> None:
         """Compute the run config, hashes, graph and validation not cached yet."""
@@ -122,6 +147,7 @@ class Session:
                 hashes=self.hashes,
                 ops_base=self.config.docs_url + "ops/",
                 allow_unknown_ops=True,
+                spec_dirs=self.spec_dirs,
             )
         if self._validation is None:
             self._validation = self._validate()
@@ -142,8 +168,8 @@ class Session:
     def effective_inputs(self) -> dict[str, Any]:
         """Input values shown: recipe defaults, then the run config, then the session.
 
-        For display only. A run gets :meth:`explicit_inputs`, since a default
-        passed as a value changes the step hashes.
+        For display only. A run gets :meth:`explicit_inputs`, as the CLI
+        would be given them.
         """
         values = {
             node["id"].removeprefix("in:"): node["default"]
@@ -157,10 +183,99 @@ class Session:
     def explicit_inputs(self) -> dict[str, Any]:
         """Input values a run passes, as the CLI does: run config, then session.
 
-        Declared defaults are left out. The recipe applies them itself, and
-        passing one as a value would give different step hashes from the CLI's.
+        Declared defaults are left out; the recipe applies them itself. A
+        step's hash depends on the values it uses, not on where they were set.
         """
         return {**self._run_config["inputs"], **self.record["inputs"]}
+
+    def unsaved_inputs(self) -> list[dict[str, Any]]:
+        """The session's input values Save writes into the recipe.
+
+        A value equal to the file's default is not one; Save drops it from
+        the session all the same.
+
+        Returns:
+            One entry per value: ``name``, ``document`` (the label of the file
+            that declares the input), the file's ``default`` and the session's
+            ``value``, in declaration order.
+        """
+        return [
+            entry
+            for entry in self.foldable_inputs()
+            if not same_value(entry["value"], entry["default"])
+        ]
+
+    def foldable_inputs(self) -> list[dict[str, Any]]:
+        """Session values that can become defaults; see :meth:`keeps`.
+
+        Save takes each one out of the session; see :meth:`unsaved_inputs`.
+        """
+        session_inputs = self.record["inputs"]
+        return [
+            {
+                "name": name,
+                "document": node["declared_in"],
+                "default": node["default"],
+                "value": session_inputs[name],
+            }
+            for node in self.declared_inputs()
+            if (name := node["id"].removeprefix("in:")) in session_inputs
+            and not self.keeps(name, node["declared_in"])
+        ]
+
+    def kept_inputs(self) -> list[str]:
+        """Session input values Save leaves alone; see :meth:`keeps`."""
+        origins = {
+            node["id"].removeprefix("in:"): node["declared_in"]
+            for node in self.declared_inputs()
+        }
+        return [
+            name for name in self.record["inputs"] if self.keeps(name, origins.get(name))
+        ]
+
+    def keeps(self, name: str, label: str | None) -> bool:
+        """Whether a value for an input stays the session's instead of a default.
+
+        It does when the run config sets the input, which would win over a
+        default, when the input is declared ``required: true``, which cannot
+        have one, or when the session does not edit the declaring file.
+
+        Args:
+            name: The input.
+            label: The label of the file that declares it.
+        """
+        if name in self._run_config["inputs"] or label not in self.workspace.files():
+            return True
+        text = self.workspace.document(label).text
+        return _declarations(text).get(name, {}).get("required") is True
+
+    def changed_defaults(self) -> list[dict[str, Any]]:
+        """Declared inputs whose default in the session differs from the file on disk.
+
+        A value applied in the client, or an edit or undo of the text, changes
+        the default in the session's copy; Save writes it. Inputs with a
+        session value are left out: :meth:`unsaved_inputs` has them.
+
+        Returns:
+            One entry per input, as :meth:`unsaved_inputs` gives them, with
+            the ``default`` on disk and the session's ``value``.
+        """
+        changed = []
+        for node in self.declared_inputs():
+            name = node["id"].removeprefix("in:")
+            label = node["declared_in"]
+            if name in self.record["inputs"] or label not in self.workspace.files():
+                continue
+            document = self.workspace.document(label)
+            if document.saved_text is None:
+                continue
+            saved = _input_default(document.saved_text, name)
+            now = _input_default(document.text, name)
+            if not same_value(saved, now):
+                changed.append(
+                    {"name": name, "document": label, "default": saved, "value": now}
+                )
+        return changed
 
     def effective_run_config(self) -> dict[str, Any]:
         """Run settings: the run config file, then the session's overrides."""
@@ -229,6 +344,8 @@ class Session:
             "inputs": {
                 "declared": self._input_fields(),
                 "values": self.effective_inputs(),
+                "unsaved": self.unsaved_inputs() + self.changed_defaults(),
+                "kept": self.kept_inputs(),
             },
             "run_config": self.run_config_block(),
             "graph": self._graph,
@@ -262,6 +379,7 @@ class Session:
                     storage_options=options,
                     fingerprint_cache=self.fingerprint_cache,
                     base_dir=self.origin_dir,
+                    spec_dirs=self.spec_dirs,
                 )
         except Exception:
             return None
@@ -277,7 +395,11 @@ class Session:
         A file chosen for the session is used as ``--config`` uses one. A
         missing or malformed config file leaves the settings empty and is
         reported as a validation problem; a chosen file's text is still read
-        when it is YAML, so it can be shown and fixed.
+        when it is YAML, so it can be shown and fixed. A ``spec_dirs`` folder
+        that does not exist is reported the same way and left out, and when
+        the libraries do not load (an op defined twice, an invalid spec or a
+        file that is not YAML) every folder is left out, so the recipe still
+        shows with those ops unknown.
         """
         chosen = self.record.get("config_path")
         path = Path(chosen) if chosen else None
@@ -289,7 +411,7 @@ class Session:
             )
         except (FileNotFoundError, ValueError) as exc:
             self._run_config = {name: None for name in RUN_CONFIG_FIELDS}
-            self._run_config.update(inputs={}, source=None)
+            self._run_config.update(inputs={}, source=None, spec_dirs=[])
             self._config_error = str(exc)
         else:
             self._run_config = {
@@ -298,9 +420,41 @@ class Session:
             self._run_config["inputs"] = dict(found.inputs)
             source = found.source
             self._run_config["source"] = source.as_posix() if source else None
-            self._config_error = None
+            spec_dirs, problems = [], []
+            for entry in found.spec_dirs:
+                try:
+                    spec_dirs.append(api.resolve_spec_dir(entry).absolute().as_posix())
+                except FileNotFoundError as exc:
+                    problems.append(str(exc))
+            try:
+                api.check_spec_libraries(self.workspace.recipe, spec_dirs)
+            except ValueError as exc:
+                problems.append(str(exc))
+                spec_dirs = []
+            self._run_config["spec_dirs"] = spec_dirs
+            self._config_error = " ".join(problems) or None
             path = source
+        self.workspace.spec_dirs = self._run_config["spec_dirs"]
         self._run_config.update(self._config_file(path))
+        self._config_stamp = self._config_files_stamp()
+
+    def config_changed(self) -> bool:
+        """Whether the run config in use, or the recipe's own one, changed on disk."""
+        return self._config_files_stamp() != self._config_stamp
+
+    def _config_files_stamp(self) -> tuple[Any, ...]:
+        """The modification stamps of the run config in use and the files looked for.
+
+        Those are the recipe's own and the shared ones, so a file created
+        after the session opened is noticed.
+        """
+        used = self._run_config["path"]
+        paths = [
+            Path(used) if used else None,
+            run_config.config_candidate(self.origin),
+            *run_config.shared_candidates(self.origin_dir),
+        ]
+        return tuple(_file_stamp(path) for path in paths)
 
     def _config_file(self, path: Path | None) -> dict[str, Any]:
         """The config file's ``path``, ``contents`` as written and sharers."""
@@ -349,6 +503,7 @@ class Session:
     def _input_fields(self) -> list[dict[str, Any]]:
         config_inputs = self._run_config["inputs"]
         session_inputs = self.record["inputs"]
+        unsaved = {entry["name"] for entry in self.changed_defaults()}
         result = []
         for node in self.declared_inputs():
             name = node["id"].removeprefix("in:")
@@ -356,6 +511,8 @@ class Session:
                 source, value = "session", session_inputs[name]
             elif name in config_inputs:
                 source, value = "config", config_inputs[name]
+            elif name in unsaved:
+                source, value = "session", node["default"]
             elif node["default"] is not None:
                 source, value = "default", node["default"]
             else:
@@ -440,27 +597,27 @@ class SessionStore:
                 workspace = RecipeWorkspace.open(
                     origin, copy_to=folder / FILES_FOLDER, journal=folder
                 )
+                now = datetime.now(timezone.utc)
+                record = {
+                    "schema": SESSION_SCHEMA,
+                    "id": sid,
+                    "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "title": origin.stem,
+                    "origin": origin.as_posix(),
+                    "origin_dir": origin.parent.as_posix(),
+                    "copy_root": workspace.root.path.name,
+                    "files": [{"path": label} for label in workspace.files()],
+                    "inputs": {},
+                    "run_config": {},
+                    "read_only": False,
+                    "version": 0,
+                }
+                session = Session(record, folder, self.config, workspace)
+                document = session.document()
+                session.save()
             except BaseException:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
-            now = datetime.now(timezone.utc)
-            record = {
-                "schema": SESSION_SCHEMA,
-                "id": sid,
-                "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "title": origin.stem,
-                "origin": origin.as_posix(),
-                "origin_dir": origin.parent.as_posix(),
-                "copy_root": workspace.root.path.name,
-                "files": [{"path": label} for label in workspace.files()],
-                "inputs": {},
-                "run_config": {},
-                "read_only": False,
-                "version": 0,
-            }
-            session = Session(record, folder, self.config, workspace)
-            document = session.document()
-            session.save()
             self._sessions[sid] = session
             return document
 
@@ -501,27 +658,67 @@ class SessionStore:
             self._sessions.pop(sid, None)
 
     def set_inputs(self, sid: str, values: dict[str, Any]) -> dict[str, Any]:
-        """Replace the input values the session sets.
+        """Set input values for the session.
+
+        A value becomes the input's default in the session's copy of the file
+        that declares it: an edit, which Undo takes back and Save writes. Such
+        an input left out of ``values`` gets back the default on disk. A value
+        :meth:`Session.keeps` stays the session's, over the file, as a run
+        setting does, and one left out is cleared. A default holding NaN or
+        infinity that comes back as it was sent (``.nan``) is left as it is.
+        All or none: when an edit fails, the ones before it are undone.
 
         Raises:
             SessionNotFound: No such session.
-            ValueError: A value names an input the recipe does not declare.
+            ValueError: A value names an input the recipe does not declare,
+                or cannot be of its declared type (``check_input_value``).
+            EditRejected: An edit was rolled back; ``problems`` says why.
         """
         with self._lock:
             session = self._get(sid)
-            declared = {
-                node["id"].removeprefix("in:") for node in session.declared_inputs()
-            }
-            unknown = sorted(set(values) - declared)
-            if unknown:
-                raise ValueError(f"The recipe declares no input {', '.join(unknown)}.")
-            types = {
-                node["id"].removeprefix("in:"): node["type"]
+            nodes = {
+                node["id"].removeprefix("in:"): node
                 for node in session.declared_inputs()
             }
-            session.record["inputs"] = {
-                name: typed_value(value, types[name]) for name, value in values.items()
+            unknown = sorted(set(values) - set(nodes))
+            if unknown:
+                raise ValueError(f"The recipe declares no input {', '.join(unknown)}.")
+            echoed = {
+                name
+                for name, value in values.items()
+                if name not in session.record["inputs"]
+                and _echoes_nonfinite(value, nodes[name]["default"])
             }
+            for name, value in values.items():
+                if name not in echoed:
+                    check_input_value(name, value, nodes[name]["type"])
+            kept: dict[str, Any] = {}
+            operations: list[Operation] = []
+            for name, value in values.items():
+                if name in echoed:
+                    continue
+                value = typed_value(value, nodes[name]["type"])
+                label = nodes[name]["declared_in"]
+                if session.keeps(name, label):
+                    kept[name] = value
+                elif value is not None:
+                    operations.append(SetRecipeInput(label, name, "default", value))
+                else:
+                    operations += _clear_default(session.workspace, label, name)
+            for entry in session.changed_defaults():
+                name, label = entry["name"], entry["document"]
+                if name in values or session.keeps(name, label):
+                    continue
+                saved = session.workspace.document(label).saved_text or ""
+                if _has_default(saved, name):
+                    operations.append(
+                        SetRecipeInput(label, name, "default", entry["default"])
+                    )
+                else:
+                    operations += _clear_default(session.workspace, label, name)
+            self._apply_all(session, operations)
+            session.record["inputs"] = kept
+            session.workspace.flush()
             return self._changed(session)
 
     def set_run_config(self, sid: str, overrides: dict[str, Any]) -> dict[str, Any]:
@@ -563,7 +760,9 @@ class SessionStore:
                 if not target.is_file():
                     raise FileNotFoundError(f"Config file not found: {path}")
                 chosen = target.as_posix()
-            if chosen == session.record.get("config_path"):
+            # Choosing the file in use again reads it again when it changed.
+            same = chosen == session.record.get("config_path")
+            if same and not session.config_changed():
                 return session.document()
             session.record["config_path"] = chosen
             return self._changed(session)
@@ -586,7 +785,9 @@ class SessionStore:
             session = self._get(sid)
             _check_version(session, version)
             self._within_roots(session, run_config.config_candidate(session.origin))
-            target = run_config.create(session.workspace.recipe, session.origin)
+            target = run_config.create(
+                session.workspace.recipe, session.origin, spec_dirs=session.spec_dirs
+            )
             found = self._discovered(session)
             target = target.resolve()
             discovered = found is not None and found.resolve() == target
@@ -724,21 +925,32 @@ class SessionStore:
                 [operation_from_dict(op) for op in operations],
                 session._graph,
             )
-            inputs = session.explicit_inputs() or None
-            entries: list[HistoryEntry] = []
-            try:
-                for op in parsed:
-                    entry = workspace.apply(op, inputs=inputs)
-                    if entry is not None:
-                        entries.append(entry)
-            except BaseException:
-                for _ in entries:
-                    workspace.undo()
-                workspace.flush()
-                if entries:
-                    self._changed(session)
-                raise
-            return self._edited(session, entries)
+            return self._edited(session, self._apply_all(session, parsed))
+
+    def _apply_all(
+        self, session: Session, operations: list[Operation]
+    ) -> list[HistoryEntry]:
+        """Apply operations in order, all or none; the entries they made.
+
+        When one fails, the ones before it are undone, so they stay on the
+        redo stack, and the session gets a new version.
+        """
+        workspace = session.workspace
+        inputs = session.explicit_inputs() or None
+        entries: list[HistoryEntry] = []
+        try:
+            for op in operations:
+                entry = workspace.apply(op, inputs=inputs)
+                if entry is not None:
+                    entries.append(entry)
+        except BaseException:
+            for _ in entries:
+                workspace.undo()
+            workspace.flush()
+            if entries:
+                self._changed(session)
+            raise
+        return entries
 
     def undo(self, sid: str, version: int | None) -> dict[str, Any]:
         """Undo the newest edit; ``changed`` is False when there is none.
@@ -778,6 +990,7 @@ class SessionStore:
             session = self._get(sid)
             _check_version(session, version)
             session.workspace.revert()
+            session.record["inputs"] = {}
             session.notice = None
             session.conflicts = []
             return self._changed(session)
@@ -854,8 +1067,12 @@ class SessionStore:
         with self._lock:
             session = self._get(sid)
             synced = self._sync(session)
-            written = session.workspace.save(overwrite=overwrite)
-            document = self._changed(session) if written else session.document()
+            values = bool(session.foldable_inputs())
+            written = self._with_inputs_saved(
+                session, lambda: session.workspace.save(overwrite=overwrite)
+            )
+            changed = bool(written) or values
+            document = self._changed(session) if changed else session.document()
             return {
                 "session": document,
                 "written": [path.as_posix() for path in written],
@@ -898,17 +1115,23 @@ class SessionStore:
         with self._lock:
             session = self._get(sid)
             target = self._within_roots(session, path)
-            result = session.workspace.save_as(
-                target,
-                paths="fingerprinted" if keep_paths else "all",
-                copy_config=copy_config,
-                config=session.record.get("config_path") or self.config.run_config,
-                inputs=session.record["inputs"],
-                overwrite=overwrite,
-                dry_run=dry_run,
-            )
+
+            def save_as() -> Any:
+                return session.workspace.save_as(
+                    target,
+                    paths="fingerprinted" if keep_paths else "all",
+                    copy_config=copy_config,
+                    config=session.record.get("config_path")
+                    or self.config.run_config,
+                    inputs=session.record["inputs"],
+                    overwrite=overwrite,
+                    dry_run=dry_run,
+                )
+
             if dry_run:
+                result = save_as()
                 return {"session": session.document(), "result": result.to_dict()}
+            result = self._with_inputs_saved(session, save_as)
             origin = session.workspace.root.origin
             session.record.update(
                 origin=origin.as_posix(),
@@ -922,6 +1145,147 @@ class SessionStore:
             if not session.workspace.history.can_undo:
                 session.notice = None
             return {"session": self._changed(session), "result": result.to_dict()}
+
+    def export(
+        self,
+        sid: str,
+        output_format: str,
+        path: str | None,
+        *,
+        overwrite: bool,
+        dry_run: bool,
+        include_tracker: bool = False,
+    ) -> dict[str, Any]:
+        """Write the recipe as it is now as a notebook, script or echodataflow flow.
+
+        Unsaved edits are included, and the session does not change. A dry
+        run generates into a temporary folder and discards it, so a recipe
+        that cannot be exported fails as the export would, writing nothing.
+
+        Args:
+            sid: The session.
+            output_format: ``"notebook"``, ``"script"`` or ``"echodataflow"``.
+            path: The file, or the folder for echodataflow; a relative one is
+                taken from the recipe's folder. None or blank means the
+                default, beside the recipe.
+            overwrite: Replace existing files.
+            dry_run: Work out the result and write nothing.
+            include_tracker: Add the round trip tracker to a notebook.
+
+        Returns:
+            ``result``: ``format``, ``target``, ``written``, ``existing`` and
+            ``unsaved``.
+
+        Raises:
+            SessionNotFound: No such session.
+            PathNotAllowed: A file to write is not under a recipe root.
+            WorkspaceError: A file to write is one of the recipe's files or
+                its run config, or writing failed.
+            ValueError: A notebook path does not end in ``.ipynb``, or a
+                script path in ``.py``; the path names the wrong kind of
+                thing (``api.OutputPathError``); or the recipe cannot be
+                compiled for echodataflow.
+            TargetExists: Files to write exist, ``overwrite`` is False and
+                this is not a dry run.
+            RecipeValidationError: The recipe has validation errors.
+        """
+        with self._lock:
+            session = self._get(sid)
+            recipe = session.workspace.recipe
+            path = path.strip() if path is not None else None
+            output = self._within_roots(session, path) if path else None
+            suffix = api.GENERATE_FORMATS.get(output_format)
+            if output is not None and suffix and output.suffix.lower() != suffix:
+                raise ValueError(
+                    f"A {output_format} export must end in {suffix}: {path}"
+                )
+            arguments: dict[str, Any] = {
+                "output_format": output_format,
+                "base_dir": session.origin_dir,
+            }
+            target = self._within_roots(
+                session, api.generate_output(recipe, output=output, **arguments)
+            )
+            files = api.generate_targets(recipe, output=target, **arguments)
+            # A file in the folder may be a link that leads elsewhere.
+            resolved = [self._within_roots(session, file) for file in files]
+            _refuse_own_files(session, resolved)
+            existing = [
+                file
+                for file, place in zip(files, resolved)
+                if file.is_symlink() or place.exists()
+            ]
+            if existing and not overwrite and not dry_run:
+                listed = ", ".join(str(file) for file in existing)
+                raise TargetExists(
+                    f"The export would replace existing files: {listed}. Choose "
+                    "another path, or allow overwriting.",
+                    existing,
+                )
+            if dry_run:
+                with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+                    _generate(
+                        session,
+                        output_format,
+                        Path(scratch) / target.name,
+                        include_tracker,
+                    )
+            else:
+                try:
+                    _generate(session, output_format, target, include_tracker)
+                except OSError as exc:
+                    message = f"The export could not be written: {exc}"
+                    raise WorkspaceError(message) from exc
+            return {
+                "result": {
+                    "format": output_format,
+                    "target": target.as_posix(),
+                    "written": [file.as_posix() for file in files],
+                    "existing": [file.as_posix() for file in existing],
+                    "unsaved": bool(session.workspace.dirty()),
+                }
+            }
+
+    def export_content(
+        self, sid: str, output_format: str, *, include_tracker: bool = False
+    ) -> dict[str, Any]:
+        """The recipe as it is now as a notebook, script or echodataflow flow.
+
+        The files are generated into a temporary folder, as for a dry run of
+        :meth:`export`, and returned as text for the browser to save.
+        Nothing is written under a recipe root.
+
+        Args:
+            sid: The session.
+            output_format: ``"notebook"``, ``"script"`` or ``"echodataflow"``.
+            include_tracker: Add the round trip tracker to a notebook.
+
+        Returns:
+            ``format``, ``name`` (the default file name, or the flow's
+            folder name) and ``files`` (``name`` and ``text`` of each, the
+            main file first).
+
+        Raises:
+            SessionNotFound: No such session.
+            ValueError: The recipe cannot be compiled for echodataflow.
+            RecipeValidationError: The recipe has validation errors.
+        """
+        with self._lock:
+            session = self._get(sid)
+            name = api.generate_output(
+                session.workspace.recipe,
+                output_format=output_format,
+                base_dir=session.origin_dir,
+            ).name
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+                files = _generate(
+                    session, output_format, Path(scratch) / name, include_tracker
+                )
+                texts = [
+                    {"name": file.name, "text": file.read_text(encoding="utf-8")}
+                    for file in files
+                ]
+            return {"format": output_format, "name": name, "files": texts}
 
     def runs_dir(self, sid: str) -> Path:
         """The folder holding a session's runs, which may not exist yet.
@@ -964,9 +1328,9 @@ class SessionStore:
 
         Returns:
             ``recipe``, ``inputs``, ``user_cache_dir``, ``survey_cache_dir``,
-            ``outputs_dir``, ``storage_options``, ``fingerprint_cache`` and
-            ``base_dir``, with relative folders resolved from the recipe's
-            folder as the run process resolves them.
+            ``outputs_dir``, ``storage_options``, ``fingerprint_cache``,
+            ``base_dir`` and ``spec_dirs``, with relative folders resolved
+            from the recipe's folder as the run process resolves them.
 
         Raises:
             SessionNotFound: No such session.
@@ -990,7 +1354,8 @@ class SessionStore:
         Returns:
             ``recipe`` (the root's copy in ``snapshot``), ``origin`` and
             ``cwd`` (absolute), explicit ``inputs``, the ``run_config``
-            fields as written, ``files`` (the labels of the recipe's files),
+            fields as written, ``spec_dirs`` (absolute spec library folders),
+            ``files`` (the labels of the recipe's files),
             ``step_ids``, ``validation`` and ``reloaded`` (the labels of the
             files the sync reloaded).
 
@@ -1010,6 +1375,7 @@ class SessionStore:
                 "cwd": session.origin_dir.as_posix(),
                 "inputs": session.explicit_inputs(),
                 "run_config": {name: settings[name] for name in RUN_CONFIG_FIELDS},
+                "spec_dirs": session.spec_dirs,
                 "files": session.workspace.files(),
                 "step_ids": [
                     node["id"]
@@ -1018,6 +1384,56 @@ class SessionStore:
                 ],
                 "validation": document["validation"],
             }
+
+    def _with_inputs_saved(self, session: Session, write: Callable[[], Any]) -> Any:
+        """Write the session's unsaved input values as defaults, then ``write``.
+
+        Each value becomes an edit to the file that declares the input, so
+        ``write`` saves it with the other edits. The values then leave the
+        session, with any equal to the file's default. When ``write`` fails,
+        the edits are undone, the redo stack is put back as it was and the
+        values stay, so nothing changes but the session's version.
+
+        Args:
+            session: The session.
+            write: Writes the files, as Save or Save As.
+
+        Returns:
+            What ``write`` returns.
+        """
+        foldable = session.foldable_inputs()
+        unsaved = session.unsaved_inputs()
+        workspace = session.workspace
+        redo = list(workspace.history.redo_stack)
+        operations = typed_operations(
+            workspace,
+            [
+                SetRecipeInput(
+                    entry["document"], entry["name"], "default", entry["value"]
+                )
+                for entry in unsaved
+            ],
+            session._graph,
+        )
+        entries: list[HistoryEntry] = []
+        try:
+            for op in operations:
+                entry = workspace.apply(op, inputs=session.explicit_inputs() or None)
+                if entry is not None:
+                    entries.append(entry)
+            result = write()
+        except BaseException:
+            for _ in entries:
+                workspace.undo()
+            workspace.flush()
+            if entries:
+                workspace.restore_redo(redo)
+                self._changed(session)
+            raise
+        for entry in foldable:
+            session.record["inputs"].pop(entry["name"], None)
+        workspace.flush()
+        return result
 
     def _changed(self, session: Session) -> dict[str, Any]:
         """Record a change: a new version, saved, computed again; the document."""
@@ -1063,6 +1479,8 @@ class SessionStore:
         ]
         if result.reloaded:
             self._edited(session, result.reloaded)
+        elif session.config_changed():
+            self._changed(session)
         return result
 
     def _get(self, sid: str) -> Session:
@@ -1115,8 +1533,10 @@ class SessionStore:
         """A path resolved from the recipe's folder, refused outside the roots.
 
         Raises:
+            ValueError: The path is a remote URL.
             PathNotAllowed: The path is not under a recipe root.
         """
+        _refuse_remote(path)
         target = Path(path).expanduser()
         if not target.is_absolute():
             target = session.origin_dir / target
@@ -1137,7 +1557,14 @@ class SessionStore:
         return found.source
 
     def _locate(self, path: str | Path) -> Path:
-        """Resolve a requested recipe path, relative ones under the roots."""
+        """Resolve a requested recipe path, relative ones under the roots.
+
+        Raises:
+            ValueError: The path is a remote URL.
+            PathNotAllowed: The path is not under a recipe root.
+            RecipeNotFound: The file does not exist.
+        """
+        _refuse_remote(path)
         roots = [Path(root).resolve() for root in self.config.recipe_roots]
         candidate = Path(path).expanduser()
         if not candidate.is_absolute():
@@ -1149,6 +1576,65 @@ class SessionStore:
         if not resolved.is_file():
             raise RecipeNotFound(f"Recipe not found: {path}")
         return resolved
+
+
+def same_value(a: Any, b: Any) -> bool:
+    """Whether two input values hash alike: ``3.0`` and ``3`` do not."""
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(
+        b, sort_keys=True, default=str
+    )
+
+
+def _echoes_nonfinite(value: Any, default: Any) -> bool:
+    """Whether a value is a default holding NaN or infinity as the API sends it."""
+    sent = yaml_nonfinite(default)
+    return sent != default and value == sent
+
+
+def _refuse_remote(path: str | Path) -> None:
+    """Refuse a remote URL where a file on this machine is needed.
+
+    Raises:
+        ValueError: The path is a remote URL.
+    """
+    if is_remote_url(str(path)):
+        raise ValueError(f"{path} is a remote URL; choose a local path.")
+
+
+@functools.lru_cache(maxsize=64)
+def _declarations(text: str) -> dict[str, dict[str, Any]]:
+    """The input declarations of a recipe text, as plain mappings; do not change them."""
+    try:
+        data = RecipeDocument.from_text(text, "recipe.yaml").plain()
+    except api.RecipeParseError:
+        return {}
+    inputs = data.get("inputs") if isinstance(data, dict) else None
+    if not isinstance(inputs, dict):
+        return {}
+    return {
+        name: declaration
+        for name, declaration in inputs.items()
+        if isinstance(declaration, dict)
+    }
+
+
+def _has_default(text: str, name: str) -> bool:
+    """Whether a recipe text declares an input with a ``default`` key."""
+    return "default" in _declarations(text).get(name, {})
+
+
+def _input_default(text: str, name: str) -> Any:
+    """The default a recipe text declares for an input, or None."""
+    return copy.deepcopy(_declarations(text).get(name, {}).get("default"))
+
+
+def _clear_default(
+    workspace: RecipeWorkspace, label: str, name: str
+) -> list[Operation]:
+    """The edit that removes an input's default, if it has one that is not null."""
+    if _input_default(workspace.document(label).text, name) is None:
+        return []
+    return [UnsetRecipeInput(label, name, "default")]
 
 
 def _migrate(record: dict[str, Any]) -> dict[str, Any]:
@@ -1189,7 +1675,62 @@ def _cache_args(session: Session) -> dict[str, Any]:
         "storage_options": config["storage_options"],
         "fingerprint_cache": session.fingerprint_cache,
         "base_dir": session.origin_dir,
+        "spec_dirs": session.spec_dirs,
     }
+
+
+def _file_stamp(path: Path | None) -> tuple[Any, ...] | None:
+    """A file's path, modification time and size; None parts when it is missing."""
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return (path.as_posix(), None, None)
+    return (path.as_posix(), stat.st_mtime_ns, stat.st_size)
+
+
+def _generate(
+    session: Session, output_format: str, output: Path, include_tracker: bool
+) -> list[Path]:
+    """Generate the session's recipe at ``output``, replacing what is there.
+
+    The session's inputs, folder and spec libraries are used, as for a run.
+    ``include_tracker`` applies to a notebook only; a script keeps the
+    tracker, as ``aa-recipe generate`` writes it.
+
+    Returns:
+        The files written, the main one first.
+    """
+    recipe = session.workspace.recipe
+    api.generate(
+        recipe,
+        output=output,
+        output_format=output_format,
+        overwrite=True,
+        inputs=session.explicit_inputs() or None,
+        spec_dirs=session.spec_dirs,
+        base_dir=session.origin_dir,
+        include_tracker=include_tracker or output_format != "notebook",
+    )
+    return api.generate_targets(recipe, output=output, output_format=output_format)
+
+
+def _refuse_own_files(session: Session, files: list[Path]) -> None:
+    """Refuse an export over the recipe's own files or its run config.
+
+    Raises:
+        WorkspaceError: A file to write is one of them.
+    """
+    own = {d.origin.resolve() for d in session.workspace.documents.values()}
+    if session._run_config["path"] is not None:
+        own.add(Path(session._run_config["path"]).resolve())
+    clashes = [file for file in files if file in own]
+    if clashes:
+        raise WorkspaceError(
+            f"The export would replace '{clashes[0]}', a file of this recipe or "
+            "its run config; choose another path."
+        )
 
 
 def _labels(result: SyncResult) -> list[str]:

@@ -16,6 +16,7 @@ import yaml
 from aa_recipe_manager import api
 from aa_recipe_manager.editing import (
     RecipeWorkspace,
+    SaveAsResult,
     SetParam,
     TargetExists,
     WorkspaceError,
@@ -624,10 +625,6 @@ DEMO_OFF_STEPS = [
     "sv_code_depth_table",
 ]
 
-#: The longest file name the demo reads through a rewritten path.
-DEMO_LONGEST_READ = "Auxiliary/seabed_lines/d20160719_t000758-t115251_seabed.evl"
-
-
 def _short_folder(tmp_path_factory) -> Path:
     """A fresh folder close to the top of pytest's temporary tree.
 
@@ -638,12 +635,20 @@ def _short_folder(tmp_path_factory) -> Path:
     return Path(tempfile.mkdtemp(prefix="m4", dir=tmp_path_factory.getbasetemp()))
 
 
-def _fits(folder: Path) -> bool:
-    """Whether the demo's rewritten reads from ``folder`` fit in 260 characters."""
+def _fits(result: SaveAsResult, new_dir: Path) -> bool:
+    """Whether every rewritten read of the copy fits in 260 characters.
+
+    Windows without long path support stops reading there, and the path is
+    checked as joined, before its ``..`` parts are resolved.
+    """
     if os.name != "nt":
         return True
-    reach = os.path.relpath(UC1 / DEMO_LONGEST_READ, folder)
-    return len(str(folder)) + 1 + len(reach) < 260
+    reads = [
+        os.path.join(new_dir / Path(label).parent, rewrite.new)
+        for label, rewrites in result.rewrites.items()
+        for rewrite in rewrites
+    ]
+    return all(len(read) < 260 for read in reads)
 
 
 def _demo_hashes(path: Path) -> dict[str, api.StepHash]:
@@ -656,8 +661,6 @@ def _demo_hashes(path: Path) -> dict[str, api.StepHash]:
 @pytest.mark.skipif(not HAVE_EXAMPLES, reason="example recipes not checked out")
 def test_demo_recipe_saved_elsewhere(tmp_path_factory):
     folder = _short_folder(tmp_path_factory)
-    if not _fits(folder):
-        pytest.skip(f"paths from {folder} to UC1 exceed the Windows path limit")
     sub_recipes = _tree_bytes(UC1 / "sub_recipes")
     original = _demo_hashes(DEMO)
     target = folder / "copy" / "demo_copy.yaml"
@@ -665,6 +668,8 @@ def test_demo_recipe_saved_elsewhere(tmp_path_factory):
     result = RecipeWorkspace.open(DEMO).save_as(target)
 
     new_dir = target.parent
+    if not _fits(result, new_dir):
+        pytest.skip(f"paths from {new_dir} to UC1 exceed the Windows path limit")
     config = new_dir / "demo_copy.config.yaml"
     assert len(result.written) == 10
     assert result.written[-2:] == [config, target]

@@ -872,6 +872,14 @@
           "disposed": false,
           "many": false,
           "semantic": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the standardized channels and the spheres they were calibrated with, for review before the mapping.",
+          "disposed": false,
+          "many": false,
+          "semantic": null
         }
       ]
     },
@@ -1125,6 +1133,14 @@
           "name": "single_channel_data",
           "type": "dict",
           "description": "{\"channels\": [...]}, the standardized channels the mapping was built from plus any averaged or merged records. Pass this to save_calibration_archive once an average or merge has been chosen.",
+          "disposed": false,
+          "many": false,
+          "semantic": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the records averaged or merged while resolving conflicts. Empty when nothing was combined or nothing stood out.",
           "disposed": false,
           "many": false,
           "semantic": null
@@ -1405,6 +1421,18 @@
           "units": null,
           "description": "The encode_mode the compute_sv step passes to echopype, \"complex\" or \"power\". Set it together with waveform_mode, or leave both unset.",
           "default": null,
+          "set": false,
+          "value": null,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off"
+        },
+        {
+          "name": "omit_unset",
+          "type": "bool",
+          "units": null,
+          "description": "Leave out of cal_params every parameter the calibration gives no value for on any channel, so compute_sv uses the value the raw file records. Set true before ep_add_splitbeam_angle on EK80 data.",
+          "default": false,
           "set": false,
           "value": null,
           "required": false,
@@ -1877,8 +1905,8 @@
       "category": "consolidate",
       "implementation": {
         "key": "default",
-        "callable_path": "echopype.consolidate.add_splitbeam_angle",
-        "dependency": "echopype"
+        "callable_path": "aa_si_utils.utils.add_splitbeam_angle",
+        "dependency": "aa-si-utils"
       },
       "include": "inc:sub_recipes/processing_lvl_2_viewer_seabed.yaml",
       "document": "sub_recipes/processing_lvl_2_viewer_seabed.yaml",
@@ -3642,6 +3670,17 @@
       }
     },
     {
+      "id": "out:standardize_cal.warnings",
+      "kind": "output",
+      "label": "standardize_cal.warnings",
+      "type": "list",
+      "declared": false,
+      "from": {
+        "step": "standardize_cal",
+        "output": "warnings"
+      }
+    },
+    {
       "id": "out:build_cal_mapping.missing_params",
       "kind": "output",
       "label": "build_cal_mapping.missing_params",
@@ -3705,6 +3744,17 @@
       "from": {
         "step": "build_cal_mapping",
         "output": "single_channel_data"
+      }
+    },
+    {
+      "id": "out:build_cal_mapping.warnings",
+      "kind": "output",
+      "label": "build_cal_mapping.warnings",
+      "type": "list",
+      "declared": false,
+      "from": {
+        "step": "build_cal_mapping",
+        "output": "warnings"
       }
     },
     {
@@ -4551,6 +4601,15 @@
       "type": "dict"
     },
     {
+      "source": "standardize_cal",
+      "target": "out:standardize_cal.warnings",
+      "kind": "exit",
+      "source_output": "warnings",
+      "target_input": null,
+      "label": "warnings",
+      "type": "list"
+    },
+    {
       "source": "build_cal_mapping",
       "target": "out:build_cal_mapping.missing_params",
       "kind": "exit",
@@ -4603,6 +4662,15 @@
       "target_input": null,
       "label": "single_channel_data",
       "type": "dict"
+    },
+    {
+      "source": "build_cal_mapping",
+      "target": "out:build_cal_mapping.warnings",
+      "kind": "exit",
+      "source_output": "warnings",
+      "target_input": null,
+      "label": "warnings",
+      "type": "list"
     },
     {
       "source": "extract_cal_params",

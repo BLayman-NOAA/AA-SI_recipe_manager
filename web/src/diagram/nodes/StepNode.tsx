@@ -46,7 +46,7 @@ export function badgeClass(badge: StepBadge | null): string {
 
 /**
  * The step's place in the run, drawn over its bottom right corner: an
- * hourglass while it waits, a spinner while it runs, a checkmark once done.
+ * clock while it waits, a spinner while it runs, a checkmark once done.
  */
 function RunStatus({ badge }: { badge: StepBadge }) {
   const running = badge.actual === 'running';

@@ -7,6 +7,7 @@ import { heldPreview, useMutationError, useSaveAs } from '../api/queries';
 import { fileName } from '../diagram/runConfig';
 import { Dialog } from '../shell/Dialog';
 import { andList, plural } from '../text';
+import { SavedValues } from './SaveDialog';
 import { useEditingStore } from './store';
 import { surveyHitsLost } from './survey';
 
@@ -194,6 +195,7 @@ export function SaveAsDialog({ session, onClose }: { session: SessionDocument; o
         </>
       )}
       {inTheWay && <p>These files exist. Overwrite is ticked; Save again to replace them.</p>}
+      <SavedValues session={session} into="copy" />
       {report && <SaveAsReport result={report} session={session} lost={lost} />}
       {showError && <p className="rc-error-text">{error}</p>}
       <div className="rc-dialog-actions">

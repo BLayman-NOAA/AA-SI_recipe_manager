@@ -235,6 +235,7 @@ class RunManager:
                     "cwd": job["cwd"],
                     "inputs": job["inputs"],
                     "run_config": config,
+                    "spec_dirs": job["spec_dirs"],
                     "mode": mode,
                     "targets": list(targets),
                     "force": force,

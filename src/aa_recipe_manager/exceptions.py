@@ -91,6 +91,14 @@ class UnknownStepError(ValueError):
     """Raised when a run names a step id the recipe does not have."""
 
 
+class OutputPathError(ValueError):
+    """Raised when a generate output path names the wrong kind of thing.
+
+    A file where a folder goes, a folder where a file goes, a path under a
+    file, or an echodataflow folder named like a file.
+    """
+
+
 class ArtifactNotFound(LookupError):
     """Raised when a step has no saved artifact of an output at its current hash.
 

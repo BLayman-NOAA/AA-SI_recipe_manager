@@ -48,6 +48,29 @@ outputs:
       on. Produced on the fresh parse, the reuse path and an override alike.
       Plain JSON types only, so it checkpoints as JSON rather than a pickle
       and stays eligible for the shared survey cache.
+  # Read from the return value's "warnings" key. Kept out of output_map, which
+  # is part of the step's cache identity, so adding it changed no step hash.
+  warnings:
+    type: list
+    required: false
+    description: >
+      Warnings about the standardized channels and the spheres they were
+      calibrated with, for review before the mapping.
+    notes: >
+      Each warning is a dict with code, severity ("info" or "caution"),
+      calibration_key, band_hz ([start, end] or null), value (a number or
+      null) and message. The codes are sphere_size (the sphere is large for
+      some of the channel's frequencies: ka, the wavenumber times the sphere
+      radius, is above 16.5, where sphere target strength nulls are closely
+      spaced), near_null (frequencies close to a null, where an error of 0.5% in
+      the sphere's size or sound speeds changes its theoretical target
+      strength by more than 0.25 dB) and
+      coverage_gap (part of an FM channel's band it has no values in).
+
+      calibration_key is the channel's _calibration_file_key, so a caller can
+      show a warning beside the channel or beside a conflict candidate.
+      JSON-safe. A step loaded from a cache entry written before this output
+      existed has none, so it reads as null rather than an empty list.
 params:
   cal_input_folder:
     type: path

@@ -23,6 +23,32 @@ export type SessionDocument = Omit<Schemas['SessionResponse'], 'graph'> & {
   graph: Graph;
 };
 
+/** A session input value Save writes as the default in the file that declares it. */
+export type UnsavedInput = Schemas['UnsavedInput'];
+
+/** The session's input values Save writes. A server older than the page sends no list: none. */
+export function unsavedInputs(doc: Pick<SessionDocument, 'inputs'>): UnsavedInput[] {
+  return doc.inputs.unsaved ?? [];
+}
+
+/** The inputs whose session values Save leaves. A server older than the page sends no list: none. */
+export function keptInputs(doc: Pick<SessionDocument, 'inputs'>): string[] {
+  return doc.inputs.kept ?? [];
+}
+
+/** Whether Save has anything to write: edited files or input values set in the session. */
+export function hasUnsaved(doc: Pick<SessionDocument, 'dirty' | 'inputs'>): boolean {
+  return doc.dirty.length > 0 || unsavedInputs(doc).length > 0;
+}
+
+/**
+ * Whether Revert has anything to discard: what Save would write, or session values of
+ * inputs the run config also sets, which Save leaves in the session.
+ */
+export function canRevert(doc: Pick<SessionDocument, 'dirty' | 'inputs'>): boolean {
+  return hasUnsaved(doc) || keptInputs(doc).length > 0;
+}
+
 /** A response type with its `session` read as a SessionDocument. */
 type WithSession<T> = Omit<T, 'session'> & { session: SessionDocument };
 
@@ -36,6 +62,14 @@ export type SaveAsRequest = Schemas['SaveAsRequest'];
 export type SaveAsResult = Schemas['SaveAsResultModel'];
 export type Rewrite = Schemas['RewriteModel'];
 export type SaveAsResponse = WithSession<Schemas['SaveAsResponse']>;
+export type ExportRequest = Schemas['ExportRequest'];
+export type ExportFormat = ExportRequest['format'];
+export type ExportResult = Schemas['ExportResult'];
+export type ExportResponse = Schemas['ExportResponse'];
+export type ExportContentResponse = Schemas['ExportContentResponse'];
+export type ExportContentRequest = Schemas['ExportContentRequest'];
+export type ExportFile = Schemas['ExportFile'];
+export type FolderListing = Schemas['FolderListing'];
 export type SaveConfigRequest = Schemas['SaveConfigRequest'];
 export type SaveConfigResponse = WithSession<Schemas['SaveConfigResponse']>;
 

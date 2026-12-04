@@ -94,6 +94,19 @@ params:
     description: >
       The encode_mode the compute_sv step passes to echopype, "complex" or
       "power". Set it together with waveform_mode, or leave both unset.
+  omit_unset:
+    type: bool
+    required: false
+    default: false
+    description: >
+      Leave out of cal_params every parameter the calibration gives no value
+      for on any channel, so compute_sv uses the value the raw file records.
+      Set true before ep_add_splitbeam_angle on EK80 data.
+    notes: >
+      An EK80 calibration file reports no angle sensitivity. Passed on as
+      None it ends up in the Sv dataset, where echopype's split-beam angle
+      step fails on it. False (default) returns every parameter, unset or
+      not.
 implementations:
   - key: default
     callable_path: aa_si_calibration.calibration.extract_standardized_calibration_parameters

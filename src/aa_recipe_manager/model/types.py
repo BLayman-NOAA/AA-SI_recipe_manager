@@ -450,6 +450,20 @@ class Spec(BaseModel):
         return self
 
 
+class SpanPrecheck(BaseModel):
+    """A cheap test that an op would return nothing, from its input's time span.
+
+    The callable takes the op's own keyword arguments with ``spans`` in place
+    of the input dataset, as a mapping of dimension name to its first and last
+    value. It returns True only when the op is certain to return None, which
+    lets a mapped instance skip opening that input. It is not part of the step
+    hash.
+    """
+
+    callable_path: str
+    input: str
+
+
 class Implementation(BaseModel):
     """Maps a spec to a real callable."""
 
@@ -467,6 +481,9 @@ class Implementation(BaseModel):
     """Explicit behavior version for *this implementation*, folded into step
     cache hashes. Bump when this implementation's computation changes without
     a spec-level contract change (siblings keep their cached results)."""
+    span_precheck: SpanPrecheck | None = None
+    """Optional test that lets a mapped instance skip the op, and the read of
+    its input, when the input's recorded time span shows the result is empty."""
 
 
 # ---------------------------------------------------------------------------

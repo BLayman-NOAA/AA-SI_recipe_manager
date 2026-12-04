@@ -36,9 +36,12 @@ archived files are the ones the mapping was built from. With
 `conflict_resolution: report`, conflicts are returned rather than raised;
 re-run with `calibration_choices` to settle them. A choice keeps one
 candidate, averages several, or merges FM calibrations in priority order as
-the EK80 software does: the first is used wherever its sphere is valid and the
-later ones fill the rest. A merge that leaves part of the band uncovered is
-applied with a warning and recorded in the provenance.
+the EK80 software does: the first is used wherever it has values and the
+later ones fill the rest. The sphere may differ in an average as well as a
+merge. An average of different spheres, a difference of more than 0.5 dB
+between combined calibrations, and a merge that leaves part of the band
+uncovered are each applied, returned on the `warnings` output and recorded in
+the provenance.
 
 --8<-- "data/partials/calibration-mapping.md"
 

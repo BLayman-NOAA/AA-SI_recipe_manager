@@ -25,6 +25,7 @@ import { StatsPane } from '../stats/StatsPane';
 import { YamlPane } from '../yaml/YamlPane';
 import {
   addPopoutWindow,
+  inlineLinkedStyles,
   PaneVisibleContext,
   persistLayout,
   removePopoutWindow,
@@ -107,6 +108,7 @@ export function DockLayout() {
       saveTimer.current = window.setTimeout(persistLayout, SAVE_DELAY_MS);
     });
     event.api.onDidAddPopoutGroup((popout) => {
+      inlineLinkedStyles(popout.window);
       themeWindow(popout.window, useView.getState().theme);
       addPopoutWindow(popout.window);
     });

@@ -37,6 +37,7 @@ from aa_recipe_manager.editing.operations import (
     UnsetIncludeOverride,
     UnsetParam,
     UnsetRecipeInput,
+    check_input_value,
     operation_from_dict,
     typed_operations,
     typed_value,
@@ -56,6 +57,7 @@ from aa_recipe_manager.editing.workspace import (
     RecipeWorkspace,
     SyncResult,
 )
+from aa_recipe_manager.storage import is_remote_url
 
 __all__ = [
     "HISTORY_LIMIT",
@@ -86,7 +88,9 @@ __all__ = [
     "UnsetParam",
     "UnsetRecipeInput",
     "WorkspaceError",
+    "check_input_value",
     "digest",
+    "is_remote_url",
     "mirror",
     "operation_from_dict",
     "path_sites",

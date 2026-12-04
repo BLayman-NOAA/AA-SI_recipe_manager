@@ -15,6 +15,7 @@ COMMITTED = Path(__file__).parents[2] / "web" / "src" / "api" / "openapi.json"
 PATHS = {
     "/api/health",
     "/api/recipes",
+    "/api/folders",
     "/api/ops",
     "/api/ops/{op}",
     "/api/sessions",
@@ -32,6 +33,8 @@ PATHS = {
     "/api/sessions/{sid}/sync",
     "/api/sessions/{sid}/save",
     "/api/sessions/{sid}/save-as",
+    "/api/sessions/{sid}/export",
+    "/api/sessions/{sid}/export/content",
     "/api/schema/recipe",
     "/api/sessions/{sid}/steps/{step}/artifacts",
     "/api/sessions/{sid}/steps/{step}/artifacts/{output}/json",

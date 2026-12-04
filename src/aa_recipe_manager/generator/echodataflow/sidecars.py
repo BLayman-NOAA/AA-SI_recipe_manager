@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from aa_recipe_manager.model.types import PipelineDAG
@@ -28,6 +29,17 @@ def module_name(slug: str) -> str:
     return f"flows_{slug}.py"
 
 
+def sidecar_names(slug: str) -> list[str]:
+    """Return the file names written beside the module, in the order written."""
+    return [
+        "flow_registry_entry.txt",
+        f"params.{slug}.yaml",
+        f"deploy.{slug}.yaml",
+        "requirements.txt",
+        "README.md",
+    ]
+
+
 def _registry_entry(dag: PipelineDAG, slug: str) -> str:
     description = (dag.recipe.description or dag.recipe.name).strip()
     return "\n".join([
@@ -40,6 +52,23 @@ def _registry_entry(dag: PipelineDAG, slug: str) -> str:
     ])
 
 
+def _yaml_value(value: Any) -> str:
+    """A value as YAML flow text: JSON, with NaN and infinity as YAML spells them."""
+    try:
+        return json.dumps(value, default=str, allow_nan=False)
+    except ValueError:
+        pass
+    if isinstance(value, float):
+        return ".nan" if math.isnan(value) else ".inf" if value > 0 else "-.inf"
+    if isinstance(value, dict):
+        items = ", ".join(
+            f"{json.dumps(str(key))}: {_yaml_value(item)}"
+            for key, item in value.items()
+        )
+        return "{" + items + "}"
+    return "[" + ", ".join(_yaml_value(item) for item in value) + "]"
+
+
 def _params_yaml(dag: PipelineDAG, slug: str, required: list[str]) -> str:
     lines = [
         "# Parameter config fragment for echodataflow-deploy run --param-config.",
@@ -50,7 +79,7 @@ def _params_yaml(dag: PipelineDAG, slug: str, required: list[str]) -> str:
         if name in required:
             lines.append(f"    {name}: null  # required: set before deploying")
         elif decl.default is not None:
-            lines.append(f"    {name}: {json.dumps(decl.default, default=str)}")
+            lines.append(f"    {name}: {_yaml_value(decl.default)}")
     lines.append(f"    output_dir: {json.dumps(f'outputs/{slug}')}")
     return "\n".join(lines) + "\n"
 
@@ -109,10 +138,11 @@ def render_sidecars(
         File name to text.
     """
     requirements = resolved_deps.to_requirements_txt()
-    return {
-        "flow_registry_entry.txt": _registry_entry(dag, slug),
-        f"params.{slug}.yaml": _params_yaml(dag, slug, required),
-        f"deploy.{slug}.yaml": _deploy_yaml(slug),
-        "requirements.txt": requirements + "\n" if requirements else "",
-        "README.md": _readme(dag, slug),
-    }
+    texts = [
+        _registry_entry(dag, slug),
+        _params_yaml(dag, slug, required),
+        _deploy_yaml(slug),
+        requirements + "\n" if requirements else "",
+        _readme(dag, slug),
+    ]
+    return dict(zip(sidecar_names(slug), texts, strict=True))

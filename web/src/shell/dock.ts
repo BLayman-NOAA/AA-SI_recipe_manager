@@ -116,7 +116,13 @@ export function restoreLayout(api: DockviewApi): void {
   if (isUsableLayout(saved)) {
     try {
       api.fromJSON(dockedLayout(saved));
-      if (api.panels.length > 0) return;
+      if (api.panels.length > 0) {
+        // A saved layout keeps the titles it was saved with; use today's.
+        for (const panel of api.panels) {
+          if (isPaneId(panel.id)) panel.api.setTitle(paneDef(panel.id).title);
+        }
+        return;
+      }
     } catch {
       // A layout saved by another version; the default replaces it.
     }
@@ -151,6 +157,35 @@ export function popoutPane(id: PaneId): void {
   if (!api.getPanel(id)) addPane(api, id, true);
   const panel = api.getPanel(id);
   if (panel) void api.addPopoutGroup(panel, { popoutUrl: POPOUT_URL });
+}
+
+/**
+ * Give a popout window the page's linked stylesheets as rules of its own.
+ * Dockview copies each as a link to the same file, and a rebuild of the
+ * client deletes that file while the page is still open; the rules the page
+ * has loaded do not depend on it.
+ *
+ * Args:
+ *   target: The popout window.
+ *   source: The page whose stylesheets were copied.
+ */
+export function inlineLinkedStyles(target: Window, source: Pick<Document, 'styleSheets'> = document): void {
+  const links = Array.from(target.document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'));
+  for (const sheet of Array.from(source.styleSheets)) {
+    const copies = links.filter((link) => sheet.href && link.href === sheet.href);
+    if (copies.length === 0) continue;
+    let rules: string;
+    try {
+      rules = Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
+    } catch {
+      // Another origin's sheet cannot be read; its link stays.
+      continue;
+    }
+    const style = target.document.createElement('style');
+    style.textContent = rules;
+    copies[0].replaceWith(style);
+    for (const extra of copies.slice(1)) extra.remove();
+  }
 }
 
 interface PopoutWatch {

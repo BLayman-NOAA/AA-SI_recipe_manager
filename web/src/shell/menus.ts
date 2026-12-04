@@ -66,6 +66,8 @@ export interface RunMenuState {
 export interface EditMenuState {
   /** The session has unsaved edits. */
   dirty: boolean;
+  /** Revert has something to discard (see `canRevert` in api/models). */
+  revertable: boolean;
   /** YAML typing waits to be sent; Save sends it first. */
   typing: boolean;
   canUndo: boolean;
@@ -86,6 +88,8 @@ export interface Commands {
   save: () => void;
   saveAs: () => void;
   revert: () => void;
+  /** Open the Export dialog for the front session. */
+  exportRecipe: () => void;
   undo: () => void;
   redo: () => void;
   findStep: () => void;
@@ -181,7 +185,8 @@ export function buildMenus(state: MenuState, commands: Commands): Menu[] {
           action: commands.save,
         },
         { id: 'save-as', label: 'Save As', shortcut: 'Ctrl+Shift+S', enabled: hasSession, action: commands.saveAs },
-        { id: 'revert', label: 'Revert', enabled: hasSession && edit.dirty, action: commands.revert },
+        { id: 'revert', label: 'Revert', enabled: hasSession && edit.revertable, action: commands.revert },
+        { id: 'export', label: 'Export', enabled: hasSession, action: commands.exportRecipe },
         {
           id: 'close-session',
           label: 'Delete Session',

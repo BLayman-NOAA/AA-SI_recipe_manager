@@ -1,5 +1,5 @@
 /**
- * Form logic of the Run Config pane: the config file's inputs and run
+ * Form logic of the Config pane: the config file's inputs and run
  * settings, the drafts typed over them, and the requests they make.
  *
  * Pure. "Try in this session" sets session values over the file, keeping the

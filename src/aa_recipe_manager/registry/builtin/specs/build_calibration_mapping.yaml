@@ -91,7 +91,8 @@ outputs:
       written: pass choices as calibration_choices and run again.
     notes: >
       Each conflict carries the candidate calibration keys, a summary of every
-      candidate, the raw files and channel ids it affects, and
+      candidate including its sphere and the frequencies it covers
+      (coverage_hz), the raw files and channel ids it affects, and
       distinguishing_fields naming what actually differs between the
       candidates. That list excludes the fields two calibration records differ
       in by construction, such as the source filename and the created
@@ -109,6 +110,27 @@ outputs:
       Each channel carries its _calibration_file_key, and every key in
       mapping_dict names one of them, which is why this rather than the
       standardization step's payload goes to the archive. JSON-safe.
+  # Read from the return value's "warnings" key. Kept out of output_map, which
+  # is part of the step's cache identity, so adding it changed no step hash.
+  warnings:
+    type: list
+    required: false
+    description: >
+      Warnings about the records averaged or merged while resolving conflicts.
+      Empty when nothing was combined or nothing stood out.
+    notes: >
+      Each warning is a dict with code, severity ("info" or "caution"),
+      calibration_key, band_hz ([start, end] or null), value (a number or
+      null) and message. The codes are different_spheres (an average of
+      calibrations made with different spheres), overlap_difference (the
+      combined calibrations differ by more than 0.5 dB in gain where they
+      overlap, with the difference as value) and merge_hole (part of a merge's
+      band no calibration covers, with the hole as band_hz). Nothing is
+      refused: a caller decides how to present them. The same warnings are
+      listed on the calibration's entry in the provenance report. JSON-safe.
+
+      A step loaded from a cache entry written before this output existed
+      has none, so it reads as null rather than an empty list.
 params:
   output_base:
     type: path
@@ -165,17 +187,23 @@ params:
       a key or an average.
     notes: >
       A merge takes the calibrations in the order given: the first is used
-      wherever its sphere is valid and each later one fills only what the
-      earlier ones leave, so the sphere may differ. Frequencies none of them
-      covers stay uncovered, which is reported as a warning and in the
-      provenance, never refused.
+      wherever it has values and each later one fills only what the earlier
+      ones leave. Frequencies none of them covers stay uncovered, which is
+      reported as a warning and in the provenance, never refused.
+
+      An average takes the mean in the linear domain wherever more than one
+      calibration has values, and the one calibration's value elsewhere. A
+      calibration has values in each run of its frequency points; a jump in
+      their spacing is a gap, such as the band left out around a sphere's
+      target strength null, and is never interpolated across.
 
       An average or merge is written as a new single-channel file with
       is_averaged or is_merged set, the conflict's channels are mapped to it,
       and the candidates it was made from are set aside; an average made only
-      to be merged is not written. Only calibrations of the same transducer,
-      at the same settings and with the same sphere, can be averaged; only FM
-      calibrations can be merged.
+      to be merged is not written. Only calibrations of the same transducer at
+      the same settings can be combined; the sphere may differ, which the
+      warnings output reports along with any large difference between them.
+      Only FM calibrations can be merged.
 
       Choices are applied in every conflict_resolution mode before that mode's
       handler runs, so a partial map resolves what it covers and leaves the

@@ -59,15 +59,28 @@ from aa_recipe_manager.executor.engine.tasks import (
     TaskClosure,
     ValueRef,
     instance_cache_readable,
+    member_addresses,
     member_instance_hash,
+    precheck_inputs,
     register_log_tap,
     running_readers,
     unregister_log_tap,
 )
-from aa_recipe_manager.executor.invocation import RuntimeContext
+from aa_recipe_manager.executor.invocation import (
+    RuntimeContext,
+    _ElementContext,
+    import_callable,
+    param_kwargs,
+)
 from aa_recipe_manager.executor.lazy_outputs import LazyStepOutputs
 from aa_recipe_manager.executor.refs import FoldedCheckpointRef
 from aa_recipe_manager.executor.runtime_context import execution_context
+from aa_recipe_manager.executor.spans import (
+    drop_span_entries,
+    drop_span_index,
+    merge_span_index,
+    read_span_index,
+)
 from aa_recipe_manager.parallel import expand_sweep
 from aa_recipe_manager.parser.dag_builder import LIGHT_OUTPUT_TYPES
 from aa_recipe_manager.resolver.params import extract_edge_refs, parse_ref
@@ -153,6 +166,12 @@ class PipelineRunner:
         self._policy = ctx.policy
         self._step_hashes = ctx.step_hashes
         self._pipeline_inputs = ctx.pipeline_inputs
+        self._input_values = ctx.input_values
+        # Instances recorded at their current address from an entry saved
+        # under the earlier hash rule, as (member, instance hash).
+        self._earlier_instances: set[tuple[str, str]] = set(ctx.migrated_instances)
+        # Aliases written this run, by step (see migrate_earlier_entries).
+        self._migrated: dict[str, int] = dict(ctx.migrated)
         # Memoized raw-input record stamped onto sidecars; resolved lazily once
         # the reader step's output lands in result.outputs (see _raw_inputs).
         self._raw_inputs_dict: dict[str, Any] | None = None
@@ -162,6 +181,10 @@ class PipelineRunner:
         # chain member whose folded output is being evicted.
         self._durable: set[str] = set()
         self._chain_instance_hashes: dict[tuple[str, str], tuple[str, ...]] = {}
+        # Time spans of finished instances, {step: {instance hash: spans}},
+        # None for one saved with no span. Written to the span index as each
+        # chain finalizes.
+        self._spans: dict[str, dict[str, Any]] = {}
 
         self._emit_run_started(recipe_path)
         self._plan = plan if plan is not None else plan_execution(
@@ -215,9 +238,41 @@ class PipelineRunner:
         try:
             self._announce_backend()
             self._wavefront(graph)
+            self._note_earlier_rule()
         finally:
+            # A run that fails has still recorded the aliases written so far.
+            result.migrated = dict(self._migrated)
+            self._flush_spans()
             unregister_log_tap(ctx.run_id)
             self._backend.close()
+
+    def _note_earlier_rule(self) -> None:
+        """Log the entries saved under the earlier hash rule this run used.
+
+        Two lines: the steps such entries served, and the steps whose entries
+        were recorded at their current hash (``result.migrated``).
+        """
+        served = {
+            step_id: record.earlier_rule
+            for step_id, record in self._result.step_dispositions.items()
+            if record.earlier_rule
+        }
+        notes = []
+        if served:
+            notes.append(
+                f"earlier hash rule: {len(served)} step(s) read from cache "
+                "entries saved before the pipeline input hash rule changed: "
+                + _counted(served)
+            )
+        if self._migrated:
+            notes.append(
+                f"earlier hash rule: {len(self._migrated)} step(s) recorded "
+                f"under the current hash: {_counted(self._migrated)}"
+            )
+        for note in notes:
+            self._result.logs.append(note)
+            self._log_sink.write(f"--- {note} ---\n")
+        self._log_sink.flush()
 
     def _emit_run_started(self, recipe_path: str | None) -> None:
         """Emit the ``run_started`` event, the first of the run."""
@@ -726,6 +781,7 @@ class PipelineRunner:
                 tier=tier,
                 elapsed_seconds=elapsed,
                 artifacts=self._checkpoints.artifact_urls(step_id),
+                earlier_rule=int(step_id in self._ctx.earlier_rule_steps),
             )
             result.step_dispositions[step_id] = record
             self._report_finished(step_id, record, skipped=True)
@@ -743,6 +799,7 @@ class PipelineRunner:
                 step_hash=self._step_hashes.get(step_id),
                 tier="user",
                 elapsed_seconds=0.0,
+                earlier_rule=int(step_id in self._ctx.earlier_rule_steps),
             )
             result.step_dispositions[step_id] = record
             self._report_finished(step_id, record, skipped=True)
@@ -895,7 +952,12 @@ class PipelineRunner:
                     )
                 )
                 flat += 1
-        return self._with_cache_listing(member_ids, tasks)
+        self._drop_forced_spans(
+            [mid for mid in member_ids if mid in checkpoint_members], tasks
+        )
+        return self._with_span_index(
+            member_ids, self._with_cache_listing(member_ids, tasks)
+        )
 
     def _check_truncated_disposal(
         self,
@@ -936,6 +998,51 @@ class PipelineRunner:
                 f"target pinned, or set 'checkpoint: always' on '{mid}'.",
             )
 
+    def _drop_forced_spans(
+        self, member_ids: list[str], tasks: list[ChainInstanceTask]
+    ) -> None:
+        """Remove the write tier's spans of the instances a run forces.
+
+        A forced member replaces the checkpoints of this chain's instances,
+        and the index would describe the replaced ones until this run's spans
+        are written. With their entries gone first, a run whose index write
+        fails leaves no entry rather than an earlier one. The entries of the
+        member's other instances, such as files outside this run's query, are
+        kept. Where an instance has no address, the member's whole index file
+        is deleted.
+
+        Raises:
+            PipelineExecutionError: When the index cannot be changed. Raised
+                as the chain opens, before any of its instances runs.
+        """
+        store = self._checkpoints
+        if store is None:
+            return
+        root = store.manager(store.write_tier).location
+        for mid in member_ids:
+            step_hash = self._step_hashes.get(mid)
+            if not step_hash:
+                continue
+            if not self._ctx.force and mid not in self._plan.forced:
+                continue
+            replaced = {
+                member_instance_hash(task, self._wctx, store, mid) for task in tasks
+            }
+            try:
+                if None in replaced:
+                    drop_span_index(root, mid, step_hash)
+                else:
+                    drop_span_entries(root, mid, step_hash, replaced)
+            except Exception as exc:
+                raise PipelineExecutionError(
+                    mid,
+                    f"The span index of '{mid}' could not be updated, so its "
+                    "checkpoints were not replaced: a span left from an "
+                    "earlier checkpoint can hide pings from a later run. "
+                    f"Cause: {type(exc).__name__}: {exc}",
+                    original=exc,
+                ) from exc
+
     def _with_cache_listing(
         self, member_ids: list[str], tasks: list[ChainInstanceTask]
     ) -> list[ChainInstanceTask]:
@@ -945,6 +1052,10 @@ class PipelineRunner:
         instance whose key is absent is a certain miss the worker never
         probes. On a cold remote cache that replaces a sidecar read per member
         per instance.
+
+        An instance listed only at the address from the member's earlier-rule
+        hash is recorded at its current address first (an alias, see
+        ``TieredCheckpointStore.write_alias``), so the worker reads it there.
         """
         store = self._checkpoints
         if store is None or self._ctx.force or not tasks:
@@ -958,18 +1069,171 @@ class PipelineRunner:
             )
         ]
         keys = {mid: store.entry_keys(mid) for mid in readable}
-        listed = []
+
+        def held(mid: str, address: str | None) -> bool:
+            if address is None:
+                return False
+            return entry_dir_parts(mid, address)[1] in keys[mid]
+
+        present: list[set[str]] = []
+        todo: list[tuple[int, str, str, str]] = []
+        for index, task in enumerate(tasks):
+            found = set()
+            for mid in readable:
+                current, earlier = member_addresses(task, self._wctx, mid)
+                if held(mid, current):
+                    found.add(mid)
+                elif earlier is not None and held(mid, earlier):
+                    todo.append((index, mid, current, earlier))
+            present.append(found)
+        written = store.write_aliases([item[1:] for item in todo])
+        for (index, mid, current, _), ok in zip(todo, written):
+            if ok:
+                present[index].add(mid)
+                self._earlier_instances.add((mid, current))
+                self._migrated[mid] = self._migrated.get(mid, 0) + 1
+        return [
+            replace(task, maybe_cached=frozenset(found))
+            for task, found in zip(tasks, present)
+        ]
+
+    def _with_span_index(
+        self, member_ids: list[str], tasks: list[ChainInstanceTask]
+    ) -> list[ChainInstanceTask]:
+        """Mark on each task the members its input's recorded time span decides.
+
+        A member whose implementation declares a span precheck (see
+        :func:`precheck_inputs`) is called with the span the index holds for
+        this instance's input, and the op's own params. When the precheck is
+        certain the op returns nothing, the member is ``prefiltered``: the
+        worker reports it empty without running it or reading its input. Any
+        doubt (no span, a failing precheck, params that do not resolve) leaves
+        the instance to run as it would without the index.
+
+        A span is taken only from the tier a read finds the input's
+        checkpoint in (see :func:`_tier_span`), so it describes the data the
+        op would have been given.
+
+        Every task also learns which members to report spans for, so the index
+        fills in from cache hits as well as from saves.
+        """
+        store = self._checkpoints
+        ctx = self._ctx
+        if store is None or not ctx.use_span_index or not tasks:
+            return tasks
+        checks = precheck_inputs(member_ids, self._dag)
+        if not checks:
+            return tasks
+        sources = frozenset(source for source, _ in checks.values())
+        tasks = [replace(task, report_spans=sources) for task in tasks]
+        if ctx.force or ctx.only:
+            return tasks
+
+        prechecks: dict[str, Any] = {}
+        for mid in checks:
+            if mid in self._plan.forced:
+                continue
+            path = self._dag.nodes[mid].implementation.span_precheck.callable_path
+            try:
+                prechecks[mid] = import_callable(path)
+            except Exception as exc:
+                note = f"span index: precheck {path} for {mid} is unavailable: {exc}"
+                self._result.logs.append(note)
+                self._log_sink.write(f"--- {note} ---\n")
+        if not prechecks:
+            return tasks
+
+        recorded = {
+            source: self._read_spans(source)
+            for source in {checks[mid][0] for mid in prechecks}
+        }
+        reads = _CachedReads(self._runtime)
+        decided = {mid: 0 for mid in prechecks}
+        marked = []
         for task in tasks:
-            present = frozenset(
-                mid
-                for mid in readable
-                if entry_dir_parts(
-                    mid, member_instance_hash(task, self._wctx, store, mid)
-                )[1]
-                in keys[mid]
+            prefiltered = set()
+            for mid, precheck in prechecks.items():
+                source, output = checks[mid]
+                inst_hash = member_instance_hash(task, self._wctx, store, source)
+                entry = _tier_span(recorded[source], source, inst_hash)
+                span = entry.get(output) if isinstance(entry, dict) else None
+                if not isinstance(span, dict):
+                    continue
+                try:
+                    kwargs = param_kwargs(
+                        self._dag.nodes[mid],
+                        _ElementContext(reads, item=task.item),
+                        self._input_values,
+                        task.combo,
+                    )
+                    empty = precheck(span, **kwargs) is True
+                except Exception:
+                    empty = False
+                if empty:
+                    prefiltered.add(mid)
+                    decided[mid] += 1
+            marked.append(
+                replace(task, prefiltered=frozenset(prefiltered))
+                if prefiltered else task
             )
-            listed.append(replace(task, maybe_cached=present))
-        return listed
+        for mid, count in decided.items():
+            note = (
+                f"{mid}: span index showed {count} of {len(tasks)} instance(s) "
+                f"empty, so {checks[mid][0]} was not read for them"
+            )
+            self._result.logs.append(note)
+            self._log_sink.write(f"--- {note} ---\n")
+            self._log_sink.flush()
+            if count:
+                console_print(note)
+        return marked
+
+    def _read_spans(self, step_id: str) -> list[tuple[set[str], dict[str, Any]]]:
+        """One step's checkpoint keys and span index entries, per read tier.
+
+        Returns:
+            ``(entry keys, index entries)`` for each tier in read order, from
+            one listing and one index read per tier. Empty, with nothing
+            listed, when no tier has entries.
+        """
+        store = self._checkpoints
+        step_hash = self._step_hashes.get(step_id)
+        if store is None or not step_hash:
+            return []
+        managers = [store.manager(tier) for tier in store.read_order]
+        entries = [
+            read_span_index(manager.location, step_id, step_hash)
+            for manager in managers
+        ]
+        if not any(entries):
+            return []
+        return [
+            (manager.entry_keys(step_id), found)
+            for manager, found in zip(managers, entries)
+        ]
+
+    def _flush_spans(self) -> None:
+        """Write the spans collected so far into the write tier's span index.
+
+        Whether or not the run uses the index, so the index never falls
+        behind the checkpoints. A write that fails is logged and does not
+        fail the run.
+        """
+        spans, self._spans = self._spans, {}
+        store = self._checkpoints
+        if not spans or store is None:
+            return
+        root = store.manager(store.write_tier).location
+        for step_id, entries in spans.items():
+            step_hash = self._step_hashes.get(step_id)
+            if not step_hash:
+                continue
+            try:
+                merge_span_index(root, step_id, step_hash, entries)
+            except Exception as exc:
+                self._result.logs.append(
+                    f"warning: span index for {step_id} was not written: {exc}"
+                )
 
     def _start_unit(self, unit: Unit, n_tasks: int) -> None:
         """Announce a unit as it begins: progress callback + run-log header.
@@ -1025,7 +1289,7 @@ class PipelineRunner:
             record = build_raw_inputs_record(
                 self._dag,
                 self._result.outputs,
-                self._pipeline_inputs,
+                self._input_values,
                 self._ctx.storage_options,
                 run_id=self._ctx.run_id,
             )
@@ -1071,7 +1335,7 @@ class PipelineRunner:
             artifact_sink=artifact_paths,
         ), capture_output(self._log_sink, tap=self._tap):
             try:
-                outputs = execute_step(node, self._runtime, self._pipeline_inputs)
+                outputs = execute_step(node, self._runtime, self._input_values)
             except PipelineExecutionError as exc:
                 self._report_failed(step_id, exc, time.perf_counter() - start)
                 raise
@@ -1225,8 +1489,23 @@ class PipelineRunner:
         state = chain_state[unit.unit_id]
         state["remaining"] -= 1
         state["disposed"] = state.get("disposed", 0) + task_result.disposed
+        store = self._checkpoints
         for member in task_result.members:
             state["results"].append((getattr(task, "instance_index", 0), member))
+            # Every save is recorded, with or without a span, so an entry
+            # never outlives the checkpoint it describes. A cache hit is
+            # recorded only in the tier that holds it.
+            saved = member.disposition == "computed" and member.checkpointed
+            learned = (
+                member.disposition == "hit"
+                and bool(member.coord_spans)
+                and store is not None
+                and member.tier == store.write_tier
+            )
+            if member.instance_hash and (saved or learned):
+                self._spans.setdefault(member.step_id, {})[
+                    member.instance_hash
+                ] = member.coord_spans
         if task_result.log_text:
             # Instances finish out of order and their output lands here in
             # completion order, so fence each block with the instance it came
@@ -1308,7 +1587,9 @@ class PipelineRunner:
         # with a lazy ref moments later: on HB1603 that was 3322 sequential
         # bucket reads of crop_survey_range per analysis window, about half an
         # hour, for a value nobody looked at. It is recorded as that lazy ref
-        # from the start instead.
+        # from the start instead. Instances that skipped the member hold no
+        # value, and a span index can leave most instances skipped, so they
+        # do not stop the deferral: their slot in the ref is None.
         external = running_readers(member_ids, self._dag, self._plan.must_run)
         all_checkpointed = {
             mid: bool(instance_order)
@@ -1317,7 +1598,13 @@ class PipelineRunner:
         }
         deferred = {
             mid for mid in member_ids
-            if mid not in external and all_checkpointed[mid]
+            if mid not in external
+            and any(by_instance[i][mid].checkpointed for i in instance_order)
+            and all(
+                by_instance[i][mid].checkpointed
+                or by_instance[i][mid].disposition == "skipped"
+                for i in instance_order
+            )
         }
         for inst_index in instance_order:
             for mid in member_ids:
@@ -1339,19 +1626,24 @@ class PipelineRunner:
             result.outputs[mid] = folded
             if all_checkpointed[mid]:
                 self._durable.add(mid)
-                instance_hashes = tuple(
+                self._chain_instance_hashes[(unit.unit_id, mid)] = tuple(
                     by_instance[i][mid].instance_hash for i in instance_order
                 )
-                self._chain_instance_hashes[(unit.unit_id, mid)] = instance_hashes
-                if mid in deferred:
-                    for out_name in node.spec.outputs or {}:
-                        self._evict(
-                            mid, out_name,
-                            FoldedCheckpointRef(mid, out_name, instance_hashes),
-                        )
-                        if self._eviction is not None:
-                            self._eviction.evicted.add((mid, out_name))
-                    self._chain_instance_hashes.pop((unit.unit_id, mid), None)
+            if mid in deferred:
+                instance_hashes = tuple(
+                    by_instance[i][mid].instance_hash
+                    if by_instance[i][mid].checkpointed
+                    else None
+                    for i in instance_order
+                )
+                for out_name in node.spec.outputs or {}:
+                    self._evict(
+                        mid, out_name,
+                        FoldedCheckpointRef(mid, out_name, instance_hashes),
+                    )
+                    if self._eviction is not None:
+                        self._eviction.evicted.add((mid, out_name))
+                self._chain_instance_hashes.pop((unit.unit_id, mid), None)
             computed, hits, skipped = member_stats[mid]
             if computed:
                 result.executed_steps.append(mid)
@@ -1398,6 +1690,13 @@ class PipelineRunner:
                 elapsed_seconds=member_elapsed,
                 save_seconds=save_total,
                 instance_seconds=instance_times,
+                earlier_rule=sum(
+                    1
+                    for i in instance_order
+                    if by_instance[i][mid].disposition == "hit"
+                    and (mid, by_instance[i][mid].instance_hash)
+                    in self._earlier_instances
+                ),
             )
             result.step_dispositions[mid] = record
             result.logs.append(
@@ -1427,6 +1726,7 @@ class PipelineRunner:
             )
 
         self._report_disposal(unit, state, len(instance_order))
+        self._flush_spans()
 
     def _report_disposal(self, unit: Unit, state: dict, n_instances: int) -> None:
         """Say what the chain's disposal removed, on the terminal.
@@ -1454,14 +1754,69 @@ class PipelineRunner:
     def _member_outputs(self, member: MemberResult) -> dict[str, Any]:
         """Resolve a member result to its output dict.
 
-        Checkpointed outputs are reloaded from the client's store (lazy
-        zarr-backed values); everything else is carried by value.
+        A value carried back by the worker is used as it is; this includes the
+        None outputs of an empty instance, saved or not. Other checkpointed
+        outputs are reloaded from the client's store (lazy zarr-backed values).
         """
+        if member.inline_outputs is not None:
+            return member.inline_outputs
         if member.checkpointed and self._checkpoints is not None:
             return self._checkpoints.load(
                 member.step_id, instance_hash=member.instance_hash
             )
         return member.inline_outputs or {}
+
+
+def _tier_span(
+    tiers: list[tuple[set[str], dict[str, Any]]],
+    step_id: str,
+    instance_hash: str | None,
+) -> Any:
+    """The span index entry for the checkpoint a read of an instance finds.
+
+    Args:
+        tiers: Each read tier's entry keys and index entries, in read order
+            (see ``PipelineRunner._read_spans``).
+        step_id: The step whose instance it is.
+        instance_hash: The instance's address.
+
+    Returns:
+        The entry recorded in the first tier whose listing holds the
+        instance's key, None when that tier has none or no tier lists the
+        key. Another tier's entry describes another checkpoint.
+    """
+    if instance_hash is None:
+        return None
+    key = entry_dir_parts(step_id, instance_hash)[1]
+    for keys, entries in tiers:
+        if key in keys:
+            return entries.get(instance_hash)
+    return None
+
+
+class _CachedReads:
+    """Reads of the run's step outputs, each resolved once.
+
+    The span precheck resolves the same upstream params for every instance of
+    a chain, and an evicted upstream would otherwise reload from the cache for
+    each of them.
+    """
+
+    def __init__(self, runtime: RuntimeContext) -> None:
+        self._runtime = runtime
+        self._values: dict[tuple[str, str], Any] = {}
+
+    def get(self, step_id: str, output_name: str) -> Any:
+        key = (step_id, output_name)
+        if key not in self._values:
+            self._values[key] = self._runtime.get(step_id, output_name)
+        return self._values[key]
+
+    def has_step(self, step_id: str) -> bool:
+        return self._runtime.has_step(step_id)
+
+    def step_outputs(self, step_id: str) -> dict[str, Any]:
+        return self._runtime.step_outputs(step_id)
 
 
 def _exception_text(exc: BaseException) -> str:
@@ -1470,6 +1825,14 @@ def _exception_text(exc: BaseException) -> str:
         return str(exc)
     except Exception:
         return f"<unprintable {type(exc).__name__}>"
+
+
+def _counted(steps: dict[str, int]) -> str:
+    """``a, b (3 instances)``: step ids, with a count where it is above one."""
+    return ", ".join(
+        step_id if count == 1 else f"{step_id} ({count} instances)"
+        for step_id, count in steps.items()
+    )
 
 
 def _instance_note(instance_seconds: tuple[float, ...]) -> str:

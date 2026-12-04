@@ -341,6 +341,185 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "ExportContentRequest": {
+        "additionalProperties": false,
+        "description": "The recipe as it is now, generated for the browser to save.\n\nNothing is written under a recipe root. ``include_tracker`` adds the\nround trip tracker to a notebook; other formats ignore it.",
+        "properties": {
+          "format": {
+            "enum": [
+              "notebook",
+              "script",
+              "echodataflow"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "include_tracker": {
+            "default": false,
+            "title": "Include Tracker",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "title": "ExportContentRequest",
+        "type": "object"
+      },
+      "ExportContentResponse": {
+        "description": "The generated files of an export, for the browser to save.\n\n``name`` is the default file name of a notebook or script, or the flow's\nfolder name for echodataflow. ``files`` holds the one notebook or\nscript, or the flow module and its five sidecars, the module first.",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "notebook",
+              "script",
+              "echodataflow"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format",
+          "name",
+          "files"
+        ],
+        "title": "ExportContentResponse",
+        "type": "object"
+      },
+      "ExportFile": {
+        "description": "One generated file: its name and its text.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "text"
+        ],
+        "title": "ExportFile",
+        "type": "object"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "description": "An export of the session's recipe as it is now, unsaved edits included.\n\nA relative ``path`` is taken from the recipe's folder; null means the\ndefault, beside the recipe. For ``echodataflow`` the path is a folder.\n``include_tracker`` adds the round trip tracker to a notebook; other\nformats ignore it.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "format": {
+            "enum": [
+              "notebook",
+              "script",
+              "echodataflow"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "include_tracker": {
+            "default": false,
+            "title": "Include Tracker",
+            "type": "boolean"
+          },
+          "overwrite": {
+            "default": false,
+            "title": "Overwrite",
+            "type": "boolean"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "title": "ExportRequest",
+        "type": "object"
+      },
+      "ExportResponse": {
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/ExportResult"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "ExportResponse",
+        "type": "object"
+      },
+      "ExportResult": {
+        "description": "What an export wrote, or would write on a dry run.\n\n``target`` is the notebook or script, or the folder for echodataflow.\n``written`` lists every file, the main one first; ``existing`` the ones\nalready on disk. ``unsaved`` is whether the session has unsaved edits.",
+        "properties": {
+          "existing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Existing",
+            "type": "array"
+          },
+          "format": {
+            "enum": [
+              "notebook",
+              "script",
+              "echodataflow"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "unsaved": {
+            "title": "Unsaved",
+            "type": "boolean"
+          },
+          "written": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Written",
+            "type": "array"
+          }
+        },
+        "required": [
+          "format",
+          "target",
+          "written",
+          "existing",
+          "unsaved"
+        ],
+        "title": "ExportResult",
+        "type": "object"
+      },
       "FileRef": {
         "properties": {
           "dirty": {
@@ -385,6 +564,63 @@
           "text"
         ],
         "title": "FileTextResponse",
+        "type": "object"
+      },
+      "FolderListing": {
+        "description": "What a folder under a recipe root holds, by name, sorted.\n\n``path`` is null when the recipe roots are listed instead, and ``parent``\nis null then and at a root. Names that start with a dot are left out.",
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "roots": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "parent",
+          "folders",
+          "files",
+          "roots"
+        ],
+        "title": "FolderListing",
         "type": "object"
       },
       "HealthResponse": {
@@ -602,13 +838,27 @@
         "type": "object"
       },
       "InputsBlock": {
-        "description": "The declared inputs, and the values shown; NaN is sent as ``.nan``.",
+        "description": "The declared inputs, and the values shown; NaN is sent as ``.nan``.\n\n``unsaved`` lists the session's values Save writes into the recipe;\n``kept`` names the session's values Save leaves, since the run config\nfile sets those inputs too.",
         "properties": {
           "declared": {
             "items": {
               "$ref": "#/components/schemas/InputField"
             },
             "title": "Declared",
+            "type": "array"
+          },
+          "kept": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kept",
+            "type": "array"
+          },
+          "unsaved": {
+            "items": {
+              "$ref": "#/components/schemas/UnsavedInput"
+            },
+            "title": "Unsaved",
             "type": "array"
           },
           "values": {
@@ -619,7 +869,9 @@
         },
         "required": [
           "declared",
-          "values"
+          "values",
+          "unsaved",
+          "kept"
         ],
         "title": "InputsBlock",
         "type": "object"
@@ -2530,6 +2782,33 @@
         "title": "SyncResponse",
         "type": "object"
       },
+      "UnsavedInput": {
+        "description": "A session input value Save writes as the default in ``document``.",
+        "properties": {
+          "default": {
+            "title": "Default"
+          },
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "name",
+          "document",
+          "default",
+          "value"
+        ],
+        "title": "UnsavedInput",
+        "type": "object"
+      },
       "ValidationBlock": {
         "properties": {
           "problems": {
@@ -2559,6 +2838,106 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/folders": {
+      "get": {
+        "description": "What a folder under a recipe root holds; no path lists the roots.\n\nRead only. A path outside the roots is 403 and a missing one 404.",
+        "operationId": "list_folder_api_folders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "List Folder",
+        "tags": [
+          "Folders"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "The server is up; its version, state folder and docs site.",
@@ -4297,6 +4676,212 @@
           }
         },
         "summary": "Edit",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/sessions/{sid}/export": {
+      "post": {
+        "description": "Write the recipe as a notebook, script or echodataflow flow, or preview it.",
+        "operationId": "export_api_sessions__sid__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Export",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/sessions/{sid}/export/content": {
+      "post": {
+        "description": "The recipe as a notebook, script or echodataflow flow, as text to save.",
+        "operationId": "export_content_api_sessions__sid__export_content_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportContentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Export Content",
         "tags": [
           "Sessions"
         ]

@@ -4,7 +4,7 @@
  * same sections the application does.
  */
 import { Fragment, type ReactNode } from 'react';
-import { fieldSources, sourceLabel } from '../api/fields';
+import { fieldSources, sourceLabel, sourceTitle } from '../api/fields';
 import {
   declaredIn,
   findInclude,
@@ -478,7 +478,9 @@ function InputInspector({ graph, id, fields = [] }: { graph: Graph; id: string; 
                   'value',
                   <span>
                     <Mono>{showValue(field.value)}</Mono>{' '}
-                    <span className={`rc-badge rc-badge-${field.source}`}>{sourceLabel(field.source)}</span>
+                    <span className={`rc-badge rc-badge-${field.source}`} title={sourceTitle(field.source)}>
+                      {sourceLabel(field.source)}
+                    </span>
                   </span>,
                 ] as [string, ReactNode],
               ]
@@ -614,7 +616,11 @@ export function RowSummary({ name, value, source }: { name: string; value: strin
     <summary>
       <span className="rc-mono">{name}</span>
       <span className="rc-mono rc-row-value">{value}</span>
-      {source && <span className={`rc-badge rc-badge-${source}`}>{sourceLabel(source)}</span>}
+      {source && (
+        <span className={`rc-badge rc-badge-${source}`} title={sourceTitle(source)}>
+          {sourceLabel(source)}
+        </span>
+      )}
     </summary>
   );
 }

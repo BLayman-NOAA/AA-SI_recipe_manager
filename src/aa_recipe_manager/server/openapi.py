@@ -16,7 +16,6 @@ from typing import Any
 from aa_recipe_manager.server.app import create_app
 from aa_recipe_manager.server.config import ServerConfig
 
-
 #: Response descriptions FastAPI takes from Python's HTTP status phrases, for
 #: the codes Python 3.13 renamed to RFC 9110 wording ("Content Too Large",
 #: "Range Not Satisfiable", "Unprocessable Content"). Pinned to the earlier

@@ -1,5 +1,5 @@
 import { stepNodes } from '../api/graph';
-import type { Problem, SessionDocument } from '../api/models';
+import { unsavedInputs, type Problem, type SessionDocument } from '../api/models';
 import { useCurrentSession, useHealth, useOpeningRecipe, useRuns } from '../api/queries';
 import { EditingError, Notice } from '../editing/Notice';
 import { useEditingStore } from '../editing/store';
@@ -94,11 +94,15 @@ function RunStatus() {
   );
 }
 
-/** "session: dive (unsaved: 2 files)". */
+/** "session: dive (unsaved: 2 files, 1 value)". */
 export function sessionText(doc: SessionDocument): string {
   const notes = [];
   if (doc.read_only) notes.push('read only');
-  if (doc.dirty.length > 0) notes.push(`unsaved: ${plural(doc.dirty.length, 'file')}`);
+  const unsaved = [];
+  if (doc.dirty.length > 0) unsaved.push(plural(doc.dirty.length, 'file'));
+  const values = unsavedInputs(doc).length;
+  if (values > 0) unsaved.push(plural(values, 'value'));
+  if (unsaved.length > 0) notes.push(`unsaved: ${unsaved.join(', ')}`);
   return `session: ${doc.title}${notes.length ? ` (${notes.join(', ')})` : ''}`;
 }
 

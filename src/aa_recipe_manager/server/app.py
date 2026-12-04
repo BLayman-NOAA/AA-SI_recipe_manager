@@ -15,7 +15,7 @@ from aa_recipe_manager.server.config import ServerConfig
 from aa_recipe_manager.server.echogram import EchogramService
 from aa_recipe_manager.server.errors import install_handlers
 from aa_recipe_manager.server.models import HealthResponse
-from aa_recipe_manager.server.routers import ops, recipes, runs, sessions
+from aa_recipe_manager.server.routers import folders, ops, recipes, runs, sessions
 from aa_recipe_manager.server.runs import RunManager
 from aa_recipe_manager.server.security import LocalOnlyMiddleware
 from aa_recipe_manager.server.sessions import SessionStore
@@ -75,7 +75,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
             "docs_url": config.docs_url,
         }
 
-    for module in (recipes, ops, sessions, runs):
+    for module in (recipes, folders, ops, sessions, runs):
         app.include_router(module.router, prefix="/api")
     app.include_router(ops.schema_router, prefix="/api")
 

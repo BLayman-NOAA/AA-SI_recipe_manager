@@ -291,6 +291,7 @@
     channel_count = _result['channel_count']
     skipped = _result['skipped']
     standardize_cal_single_channel_data = _result['single_channel_data']
+    standardize_cal_warnings = _result['warnings']
 
     # build_cal_mapping: Match each raw channel to its calibration data and save
     # the mapping files under mapping_files/.
@@ -312,6 +313,7 @@
     provenance_path = _result['provenance_path']
     conflicts = _result['conflicts']
     build_cal_mapping_single_channel_data = _result['single_channel_data']
+    build_cal_mapping_warnings = _result['warnings']
 
     # HB1603 level 1, raw ingest
 

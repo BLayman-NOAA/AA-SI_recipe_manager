@@ -189,6 +189,48 @@ def sv_dataset(x: int = 0, pings: int = 12) -> Any:
     )
 
 
+#: Calls of the span index helpers below, by name. Shared with the test only
+#: under an in-process backend.
+SPAN_CALLS: dict[str, int] = {}
+
+
+def hours(n: int = 6) -> list[int]:
+    """File numbers 0 to n - 1, one per hour of the day."""
+    return list(range(n))
+
+
+def hourly_sv(item: int, pings: int = 6) -> Any:
+    """Per-file Sv for file ``item``: pings 10 s apart from ``item`` hours in."""
+    import numpy as np
+    import xarray as xr
+
+    SPAN_CALLS["hourly_sv"] = SPAN_CALLS.get("hourly_sv", 0) + 1
+    start = np.datetime64("2024-10-15T00:00:00", "ns") + np.timedelta64(item, "h")
+    times = start + np.arange(pings) * np.timedelta64(10, "s")
+    return xr.Dataset(
+        {"Sv": (("ping_time",), np.full(pings, float(item)))},
+        coords={"ping_time": times},
+    )
+
+
+def ping_count(ds: Any, fail_on: int | None = None) -> int:
+    """Pings in a windowed dataset; raises for the file whose Sv is ``fail_on``."""
+    SPAN_CALLS["ping_count"] = SPAN_CALLS.get("ping_count", 0) + 1
+    if fail_on is not None and float(ds["Sv"].values[0]) == fail_on:
+        raise RuntimeError(f"failing on file {fail_on}")
+    return int(ds.sizes["ping_time"])
+
+
+def sum_present(values: list) -> int:
+    """Sum of the values that are not None."""
+    return sum(v for v in values if v is not None)
+
+
+def windows_of(windows: list) -> list:
+    """Pass a window list through, as a dive plan step would."""
+    return list(windows)
+
+
 def sv_with_lines(ds: Any) -> Any:
     """The Sv dataset with two depth lines along ping_time.
 

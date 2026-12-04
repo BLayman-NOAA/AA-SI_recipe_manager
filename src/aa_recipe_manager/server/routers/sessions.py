@@ -2,9 +2,11 @@
 # SPDX-FileCopyrightText: NOAA Fisheries
 """Sessions: open a recipe, read and edit its files, set inputs and run settings.
 
-Also the run config file a session uses (choose, create, save), where a
-session's step outputs are saved, for the echogram pane, and a saved json
-output read back, for the statistics pane.
+Also the export of a session's recipe as a notebook, script or echodataflow
+flow, written on the server or sent for the browser to save, the run config
+file a session uses (choose, create, save), where a session's step outputs
+are saved, for the echogram pane, and a saved json output read back, for the
+statistics pane.
 """
 
 from __future__ import annotations
@@ -20,6 +22,10 @@ from aa_recipe_manager.server.models import (
     EditRequest,
     EditResponse,
     ErrorResponse,
+    ExportContentRequest,
+    ExportContentResponse,
+    ExportRequest,
+    ExportResponse,
     FileTextResponse,
     HistoryRequest,
     OpenSessionRequest,
@@ -139,6 +145,27 @@ def save_as(sid: str, body: SaveAsRequest, request: Request):
         copy_config=body.copy_config,
         overwrite=body.overwrite,
         dry_run=body.dry_run,
+    )
+
+
+@router.post("/{sid}/export", response_model=ExportResponse)
+def export(sid: str, body: ExportRequest, request: Request):
+    """Write the recipe as a notebook, script or echodataflow flow, or preview it."""
+    return store(request).export(
+        sid,
+        body.format,
+        body.path,
+        overwrite=body.overwrite,
+        dry_run=body.dry_run,
+        include_tracker=body.include_tracker,
+    )
+
+
+@router.post("/{sid}/export/content", response_model=ExportContentResponse)
+def export_content(sid: str, body: ExportContentRequest, request: Request):
+    """The recipe as a notebook, script or echodataflow flow, as text to save."""
+    return store(request).export_content(
+        sid, body.format, include_tracker=body.include_tracker
     )
 
 

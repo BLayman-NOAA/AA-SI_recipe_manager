@@ -57,12 +57,13 @@ class FoldedCheckpointRef:
     ``result.outputs`` is ``{output_name: [instance_0, instance_1, ...]}`` —
     the fold has no single checkpoint entry of its own, only one entry per
     instance (``instance_hashes``, in instance order). Resolving reloads and
-    refolds each instance's entry.
+    refolds each instance's entry. A None hash marks an instance that skipped
+    the member and holds no value; it resolves to None.
     """
 
     step_id: str
     output_name: str
-    instance_hashes: tuple[str, ...]
+    instance_hashes: tuple[str | None, ...]
 
 
 def resolve_ref(
@@ -80,7 +81,9 @@ def resolve_ref(
         )
     if isinstance(ref, FoldedCheckpointRef):
         return [
-            store.load(ref.step_id, instance_hash=h).get(ref.output_name)
+            None
+            if h is None
+            else store.load(ref.step_id, instance_hash=h).get(ref.output_name)
             for h in ref.instance_hashes
         ]
     return store.load(ref.step_id, instance_hash=ref.instance_hash).get(

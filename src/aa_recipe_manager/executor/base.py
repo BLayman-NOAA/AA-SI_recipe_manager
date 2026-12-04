@@ -44,6 +44,9 @@ class StepRecord:
     #: ``elapsed_seconds`` is their sum, which on its own cannot distinguish
     #: "every file was slow" from "one file dominated" -- the spread can.
     instance_seconds: tuple[float, ...] = ()
+    #: Cache entries read that were saved under the earlier pipeline input
+    #: hash rule: 1 for a plain step, the instances for a fanned out one.
+    earlier_rule: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -65,6 +68,8 @@ class StepRecord:
                 "min_seconds": round(min(times), 3),
                 "max_seconds": round(max(times), 3),
             }
+        if self.earlier_rule:
+            data["earlier_rule"] = self.earlier_rule
         return data
 
 
@@ -123,6 +128,10 @@ class ExecutionResult:
     untargeted_steps: list[str] = field(default_factory=list)
     targets: tuple[str, ...] = ()
     mode: str = "all"
+    #: Steps whose cache entries saved under the earlier pipeline input hash
+    #: rule were recorded at their current hash this run, with how many: 1
+    #: for a plain step, the instances for a fanned out one.
+    migrated: dict[str, int] = field(default_factory=dict)
     status: str = "completed"
 
 
@@ -205,4 +214,5 @@ class PipelineExecutor(Protocol):
         events: EventSink | None = None,
         recipe_path: str | Path | None = None,
         cancel: CancelToken | None = None,
+        use_span_index: bool = True,
     ) -> ExecutionResult: ...

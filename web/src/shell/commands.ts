@@ -3,7 +3,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import { isApiError } from '../api/client';
 import { findStep } from '../api/graph';
-import type { SessionDocument, SessionSummary } from '../api/models';
+import {
+  canRevert,
+  hasUnsaved,
+  keptInputs,
+  unsavedInputs,
+  type SessionDocument,
+  type SessionSummary,
+} from '../api/models';
 import { queryKeys, useCloseSession, useMutationError, useRedo, useRevert, useUndo } from '../api/queries';
 import { showEchogram } from '../echogram/show';
 import { useEchogramStore } from '../echogram/store';
@@ -12,7 +19,7 @@ import type { RunControls } from '../runs/useRunControls';
 import { useSessionStore } from '../state/session';
 import { openTab } from '../state/tabs';
 import { useView } from '../state/view';
-import { plural } from '../text';
+import { andList, plural } from '../text';
 import { afterFlush } from '../yaml/editors';
 import { popoutPane, resetLayout, returnPane, showPane, togglePane } from './dock';
 import { useDialogs } from './dialogs';
@@ -22,6 +29,15 @@ import type { Commands } from './menus';
 export function deleteSessionMessage(title: string, layers: number): string {
   const drawn = layers > 0 ? `, and ${plural(layers, 'echogram layer')} with them` : '';
   return `Delete the session "${title}"? Its saved inputs and settings are removed${drawn}.`;
+}
+
+/** The confirm of Revert, naming the edited files and the input values set in the session. */
+export function revertMessage(doc: Pick<SessionDocument, 'dirty' | 'inputs'>): string {
+  const lost = [];
+  if (doc.dirty.length > 0) lost.push(`the edits to ${andList(doc.dirty)}`);
+  const values = [...unsavedInputs(doc).map((entry) => entry.name), ...keptInputs(doc)];
+  if (values.length > 0) lost.push(`the ${values.length === 1 ? 'value' : 'values'} of ${andList(values)}`);
+  return `Discard ${lost.join(' and ')}? The recipe goes back to what is saved on disk, and the undo history is cleared.`;
 }
 
 /** Why the delete of the session `title` failed; a run going in it is said in words, not ids. */
@@ -99,16 +115,21 @@ export function useCommands(run: RunControls): Commands {
       // Save and Save As first send the YAML typing still waiting, so they write it.
       save: () =>
         afterFlush(client, () => {
-          if (session()?.dirty.length) useDialogs.getState().show('save');
+          const doc = session();
+          if (doc && hasUnsaved(doc)) useDialogs.getState().show('save');
         }),
       saveAs: () =>
         afterFlush(client, () => {
           if (session()) useDialogs.getState().show('saveAs');
         }),
+      // Export also sends the YAML typing still waiting, so the export has it.
+      exportRecipe: () =>
+        afterFlush(client, () => {
+          if (session()) useDialogs.getState().show('export');
+        }),
       revert: () => {
-        const message =
-          'Discard every unsaved change? The recipe files go back to what is saved on disk, and the undo history is cleared.';
-        if (session()?.dirty.length && window.confirm(message)) revert();
+        const doc = session();
+        if (doc && canRevert(doc) && window.confirm(revertMessage(doc))) revert();
       },
       undo: () => {
         if (session()?.history.can_undo) undo();

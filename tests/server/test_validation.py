@@ -103,6 +103,7 @@ def test_an_input_feeding_a_required_param_with_no_value_refuses_a_run(
     response = client.put(
         f"/api/sessions/{sid}/inputs", json={"values": {"size": 2}}, headers=HEADERS
     )
+    assert response.status_code == 200, response.text
     assert response.json()["validation"]["valid"] is True
 
 
@@ -177,6 +178,7 @@ def test_an_explicitly_required_input_with_no_value_refuses_a_run(
     response = client.put(
         f"/api/sessions/{sid}/inputs", json={"values": {"size": 2}}, headers=HEADERS
     )
+    assert response.status_code == 200, response.text
     assert response.json()["validation"]["valid"] is True
 
 
@@ -267,3 +269,26 @@ def test_unknown_op_error_maps_to_422_with_the_step():
     status, body = translate_error(SpecNotFoundError("Step 'x': unknown op 'y'."))
     assert status == 422
     assert (body["error"], body["step_id"]) == ("SpecNotFoundError", "x")
+
+
+def test_a_value_for_a_required_input_stays_in_the_session(client, config, tmp_path):
+    root = tmp_path / "recipes"
+    root.mkdir()
+    config.recipe_roots.append(root)
+    path = write_recipe(
+        root,
+        "required.yaml",
+        "  size: {type: float, required: true}",
+        [{"id": "fine", "params": "{needed: 1}"}],
+    )
+    sid = open_path(client, path)["id"]
+    response = client.put(
+        f"/api/sessions/{sid}/inputs", json={"values": {"size": 2}}, headers=HEADERS
+    )
+    assert response.status_code == 200, response.text
+    session = response.json()
+    assert session["dirty"] == [] and session["inputs"]["kept"] == ["size"]
+    assert session["inputs"]["unsaved"] == []
+    saved = client.post(f"/api/sessions/{sid}/save", json={}, headers=HEADERS)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["session"]["inputs"]["values"]["size"] == 2.0

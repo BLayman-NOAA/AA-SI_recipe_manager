@@ -6,6 +6,7 @@
 import '@xyflow/react/dist/style.css';
 import './diagram.css';
 import {
+  ControlButton,
   Controls,
   MiniMap,
   Panel,
@@ -104,7 +105,7 @@ const STATUS_LEGEND: { swatch: string; label: string; icon?: IconName; has: (bad
     label: 'Compute (outline: will, fill: did)',
     has: (b) => b.predicted === 'compute' || b.actual === 'computed',
   },
-  { swatch: 'rc-key-waiting', label: WAITING_TITLE, icon: 'hourglass', has: (b) => b.waiting },
+  { swatch: 'rc-key-waiting', label: WAITING_TITLE, icon: 'clockHands', has: (b) => b.waiting },
   { swatch: 'rc-key-running', label: 'Running', has: (b) => b.actual === 'running' },
   { swatch: 'rc-key-done', label: DONE_TITLE, icon: 'check', has: doneInRun },
   { swatch: 'rc-key-pruned', label: SKIPPED_CACHED_TITLE, has: skippedCached },
@@ -299,6 +300,7 @@ function DiagramCanvas({
   const canEdit = checkpoint?.enabled;
   const flow = useReactFlow<FlowNode>();
   const [center, setCenter] = useState<{ id: string; count: number } | null>(null);
+  const [minimap, setMinimap] = useState(false);
   const fittedScope = useRef('');
   const firstFit = useRef(fitRequest);
   /** The node last expanded or collapsed, and where it was, kept in place on screen. */
@@ -496,8 +498,18 @@ function DiagramCanvas({
             maxZoom={2}
             attributionPosition="bottom-center"
           >
-            <Controls showInteractive={false} fitViewOptions={{ padding: 0.08 }} />
-            <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />
+            <Controls showInteractive={false} fitViewOptions={{ padding: 0.08 }}>
+              <ControlButton
+                className={minimap ? 'rc-minimap-on' : undefined}
+                title={minimap ? 'Hide the minimap' : 'Show the minimap'}
+                aria-label="Minimap"
+                aria-pressed={minimap}
+                onClick={() => setMinimap(!minimap)}
+              >
+                <MinimapIcon />
+              </ControlButton>
+            </Controls>
+            {minimap && <MiniMap pannable zoomable nodeColor={minimapColor} nodeStrokeWidth={0} />}
             <Panel position="top-left">
               <Legend view={view} />
             </Panel>
@@ -514,5 +526,15 @@ export function DiagramView(props: DiagramViewProps) {
     <ReactFlowProvider>
       <DiagramCanvas {...props} />
     </ReactFlowProvider>
+  );
+}
+
+/** A frame with a smaller frame in its corner, for the minimap toggle. */
+function MinimapIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1" style={{ fill: 'none' }} stroke="currentColor" strokeWidth="1.5" />
+      <rect x="8" y="8" width="5" height="4" fill="currentColor" />
+    </svg>
   );
 }

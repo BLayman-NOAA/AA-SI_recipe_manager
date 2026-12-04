@@ -118,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             events=sink,
             cancel=token,
             log_destination="file",
+            spec_dirs=job["spec_dirs"],
         )
     except BaseException as exc:
         if sink.last_kind != "run_finished":

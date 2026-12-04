@@ -7,6 +7,225 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: `omit_unset` on `extract_standardized_cal_params`
+
+- The op spec gains the optional `omit_unset` param of the calibration
+  function behind it. Set true, calibration parameters with no value on any
+  channel are left out, so `compute_sv` uses the raw file's own values and
+  `ep_add_splitbeam_angle` works on EK80 data whose calibration files report
+  no angle sensitivity. Unset, nothing changes and no step hash moves.
+
+### Added: Export, a server folder browser and save to this computer in the client
+
+- File > Export writes the session's recipe as a notebook, a Python script
+  or an echodataflow flow, to a folder on the server or to this computer.
+  The server side is `POST /api/sessions/{sid}/export` (with a dry run that
+  lists the files) and `POST /api/sessions/{sid}/export/content`.
+- `GET /api/folders` lists the folders under the server's recipe roots, and
+  the client's folder browser uses it for Export and Save As. Paths outside
+  the roots are refused.
+- The client passes its `spec_dirs` with every request that loads a recipe.
+- The diagram has a minimap toggle beside fit. Popped out panes copy the
+  page's stylesheets inline, so they keep their styles across a rebuild.
+- `aa-recipe generate` reads the run config as `run` does: its inputs, with
+  `--input` values on top, are the values the output starts from. It gains
+  `--config`, `--base-dir` and `--dry-run`. An existing echodataflow sidecar
+  blocks the write unless `--overwrite` is given.
+
+### Fixed: the span index never describes a replaced checkpoint
+
+- Every save of a mapped instance now records its time span in the write
+  tier's span index, or clears the span recorded before when the new result
+  has none. `--no-span-index` only stops the skipping; saves are recorded
+  either way.
+- A forced run removes, from the write tier's span index, the entries of the
+  instances it is about to replace, before replacing any of them. Entries of
+  the step's other instances, such as survey files outside the run's query,
+  are kept. When the index cannot be changed the run stops there, before
+  anything is replaced. A later failed index write then leaves no entry, so
+  the next run opens the data.
+- A span is used only from the tier whose listing holds the instance's
+  checkpoint, so a user checkpoint never takes a span the survey tier recorded
+  for its own. A user run records the spans of cache hits only when the hit
+  is in its write tier.
+
+### Fixed: a default folder the earlier hash rule never listed is not adopted
+
+- A step that reads a fingerprinted folder input left at its default no
+  longer uses an entry saved under the earlier hash rule, which hashed the
+  folder by name only. It computes once, with the steps after it. A step
+  whose op param fingerprints the same folder the same way, such as
+  `initial_setup` and `standardize_calibration_files`, still uses its
+  earlier entry.
+- An alias such a step was given before this fix stays readable at the
+  current hash. Among the example and calibration recipes only
+  `gen_cal_mapping` in `HB2407/calibration_pipeline.yaml` is affected, and
+  only when it runs without its run config. For each such step, on each cache
+  the recipe has run against since 2026-11-30, rerun with `--force-step` for
+  that step and every step after it.
+
+### Fixed: cache entries and runs
+
+- A checkpointed step the span index finds empty is no longer saved on every
+  run. Its save is skipped when the cache listing shows its entry and that
+  entry's sidecar records every output as None; an entry that holds values
+  is still replaced.
+- When the alias of an adopted earlier entry cannot be written, because an
+  artifact of the entry is gone, the step goes back to its current hash, so
+  the run computes it and saves it there.
+- `clean --all` removes entry folders that hold only `aliased.json`.
+  `clean --stale` removes such a folder of one of the recipe's steps once no
+  kept alias points at it. `clean --stale` protects an aliased earlier entry
+  only within one cache root: an alias in the user root does not keep the
+  survey root entry it points at.
+- `result.migrated` and the manifest's `migrated` list the aliases a run
+  wrote even when the run fails.
+- A recipe whose outputs are all JSON values runs, saves its checkpoints and
+  hits them without importing xarray or pandas.
+
+### Fixed: run configs and paths in the client server
+
+- A run config that is not valid YAML is reported as a run config problem
+  ("Config file ... is not valid YAML"). It used to make every request of an
+  open session fail with a 500, and the CLI commands stop with a traceback.
+- A session notices an `aa-recipe.config.yaml` created in the recipe's folder
+  after it opened, and a home config, as it already noticed the recipe's own
+  `<stem>.config.yaml`.
+- Applying inputs while a float input's unsaved default is NaN or infinity no
+  longer fails: the value the client echoes back is taken as unchanged.
+- A `gs://` or other remote URL given as an Export, Save As or run config path
+  is refused with a 400 naming it. It used to be joined onto the recipe folder
+  as a relative path.
+
+### Fixed: generated notebooks, scripts and flows run as written
+
+- NaN and infinity are written as `float('nan')`, `float('inf')` and
+  `float('-inf')`, and a date value adds `import datetime`, wherever the
+  generated code holds a value. Echodataflow sidecars write `.nan`, `.inf` and
+  `-.inf`, so YAML reads them back as floats. Finite values are written as
+  before.
+- `${inputs.x}` inside a dict param, or a dict inside a list, is written as the
+  input's variable, so editing the inputs cell changes it there too. The
+  HB1603 demo's `windows=` now follows `analysis_start` and `analysis_end`.
+- In a notebook or script, a mapped member whose input from an earlier member
+  is None for an item is skipped for that item and its outputs are None, as
+  the executor does. The docs site's Python tab is unchanged.
+
+### Fixed: the client
+
+- With one recipe root that could not be opened (missing, a file, or
+  unreadable), Browse in the Export dialog entered the root, walked up out
+  of the roots, came back to the roots and entered it again, sending
+  requests without end. A root that would not open is now not entered
+  again by itself: the roots are listed with the server's error above
+  them, and the root can still be opened by hand.
+- A session document without `inputs.unsaved` and `inputs.kept`, as a
+  server started before the page was built sends it, left the page blank.
+  The client now reads both lists through `unsavedInputs` and `keptInputs`
+  in `web/src/api/models.ts`, which give an empty list when one is missing.
+- The "server is older than this page, restart aa-recipe serve" message
+  also shows for a 405 `method_not_allowed`, which is what an older server
+  answers for a POST route it lacks.
+- While an Export is writing, the format, tracker, destination, path and
+  Browse controls are off, and they come back when it settles. Changing
+  one of them reset the request, so the files were written but the dialog
+  stayed open and no notice was shown.
+- Ticking "Include the tracker" previews the server export again, so the
+  files listed are those of the request Export sends.
+- The download used where the browser has no save window adds its link to
+  the document for the click and releases the file's URL a minute later.
+  A URL released at once can fail the download in some browsers.
+- The minimap button keeps one accessible name, "Minimap", with
+  `aria-pressed` for its state, as Highlight connected does. Its tooltip
+  still says Show or Hide.
+- The Save dialog and the tooltip of the session badge name the third
+  reason Save leaves a value in the session: the session does not edit
+  the file that declares the input.
+
+### Changed: `ep_add_splitbeam_angle` names a missing angle parameter
+
+- The op now calls `aa_si_utils.utils.add_splitbeam_angle`, which checks the
+  four angle calibration parameters in `ds_Sv` before calling echopype's
+  `add_splitbeam_angle`. A parameter that is None on some channel, as a
+  calibration that sets it on some channels only leaves it, stops the step
+  with an error naming the parameter and the channel, where echopype failed
+  with a `TypeError` dividing by None. The angles are unchanged, and
+  the step hash does not move (`cache_key`, `param_map` and `output_map` are
+  the same).
+
+### Changed: a step's hash follows the input values it uses
+
+- A recipe input now counts by the value a step uses, whether it came from the
+  recipe's default, a run config, `--input` or the client. Before, only values
+  a run passed were recorded, so the same value hashed differently as a default
+  and as `--input`. Recipes run with their defaults keep every hash; a step that
+  reads an input a run passed, or a fingerprinted path input left at its
+  default, gets a new hash.
+- A run now also passes a declared default to a step's wiring
+  (`inputs: {x: ${inputs.name}}`); before, an optional port was left out and a
+  required one failed.
+- Entries saved under the earlier rule are still read. `compute_step_fingerprints`
+  also returns `legacy_hashes`, and a step with nothing at its new hash uses an
+  entry at its earlier hash, in every tier, in runs, previews, `step_artifacts`
+  and `explain-cache`. `StepHash.legacy_hash` reports the earlier hash.
+- A run that uses such an entry records it under the current hash too: an
+  alias sidecar (`meta.json` with `earlier_hash`) in the run's write tier whose
+  outputs point at the earlier entry's artifacts, for plain steps, markers and
+  every instance of a fanned out step the run finds that way. From then on the
+  entry is found at the current hash, so a value moved from `--input` or a
+  session into the recipe's default still hits. Previews, `step_artifacts` and
+  `explain-cache` write nothing. The run log and `manifest.json` list the steps
+  served this way (`earlier_rule`) and the steps recorded (`migrated`).
+  `clean --stale` keeps an earlier entry a kept alias points at; once the
+  earlier entry is gone the alias is a miss. A `--force` run writes fresh
+  entries under the current hash.
+- A step whose wiring reads an input left at its default has no earlier entry
+  to use and computes once, with the steps after it. A step that reads a
+  fingerprinted folder input left at its default uses its earlier entry once
+  and is tracked from the first run after this change: that run records the
+  entry under the current hash, which holds the folder's listing, so a later
+  change to the folder computes the step again.
+
+### Changed: the client saves input values set in a session
+
+- An input value set in a client session is an unsaved change. Save writes it
+  as the default in the file that declares the input, Save As writes it into
+  the copy, and Revert drops it. A value of an input the run config file also
+  sets stays in the session through a Save, and Revert drops it too. A value
+  equal to the file's default is not unsaved, and Save drops it. The session
+  document lists them as `inputs.unsaved` and `inputs.kept`.
+
+### Added: smooth_sv op and a pad on select_ping_time_range
+
+- `smooth_sv` smooths Sv with a centered moving average over pings and range
+  samples, taken in the linear domain. It runs after the fan-in, on Sv merged
+  across files, so the window slides across file boundaries. NaN samples stay
+  NaN unless `fill_missing` is set. Optional `start`, `end` or `window` trim
+  the result after smoothing, and the step warns when fewer pings lie outside
+  that window than the box needs. The average never crosses a gap longer
+  than `max_gap` or a change in range spacing read from `echo_range`, such as
+  a pulse length change; the pings on either side are smoothed separately.
+  `check_range_spacing: false` turns the spacing check off for data known to
+  share one range geometry.
+- `select_ping_time_range` takes `pad`, a duration added to both ends of every
+  window after any snapping, and the span index precheck applies it too. A
+  padded selection feeding `smooth_sv` gives each ping of the true window the
+  value it would have in a whole survey run. The param is declared without a
+  `param_map` entry, so no step hash changes.
+
+### Added: warnings output on the calibration ops
+
+- `standardize_calibration_files` and `build_calibration_mapping` declare a
+  `warnings` output, a list of dicts (`code`, `severity`, `calibration_key`,
+  `band_hz`, `value`, `message`) the calibration library returns: a sphere
+  that is large for a channel's frequencies and gaps in an FM channel at the
+  standardize step; an average of different spheres, a large difference
+  between combined calibrations and a hole left by a merge at the mapping
+  step. The port is declared without an `output_map` entry, so no step hash
+  changes and cached runs stay valid.
+- `calibration_choices` may now average calibrations made with different
+  spheres; the spec and the calibration docs say so.
+
 ### Added: warn_if_set on recipe inputs
 
 - An input declaration may carry `warn_if_set: "<message>"`. Whenever the

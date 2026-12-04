@@ -1061,19 +1061,33 @@ describe('lines', () => {
   /** The specs the panel was last handed. */
   const handed = (panel: ReturnType<typeof fakePanel>): LineSpec[] => panel.setLines.mock.lastCall?.[0] ?? [];
 
-  /** Draw the mapped step's fitted depth from the chooser. */
+  /** Draw the mapped step's Sv, then its fitted depth, from the chooser. */
   async function fitShown() {
     const fetchMock = mockApi({ [SV]: svWithLines(), ...lineRoutes('dive_fit'), ...lineRoutes('dive_u99') });
     const panel = fakePanel();
     await store().attach(panel);
     await store().show(SID, 'sv');
     const offered = store().choice!.choices;
+    await store().addChoice(offered[0]);
     await store().addChoice(offered[1]);
     await settle();
     return { panel, fetchMock, offered };
   }
 
-  it("draws a line over its step's value, adding the default value first, one spec per instance", async () => {
+  it('adds a line as its own layer, with no value', async () => {
+    mockApi({ [SV]: svWithLines(), ...lineRoutes('dive_fit') });
+    const panel = fakePanel();
+    await store().attach(panel);
+    await store().show(SID, 'sv');
+    await store().addChoice(store().choice!.choices[1]);
+    await settle();
+    expect(panel.addSource).not.toHaveBeenCalled();
+    expect(store().layers.map((entry) => entry.id)).toEqual([FIT_ID]);
+    expect(layer(FIT_ID)).toMatchObject({ kind: 'line', state: 'error', error: NEEDS_VALUE });
+    expect(handed(panel)).toHaveLength(instances.length);
+  });
+
+  it("draws a line over its step's value, one spec per instance", async () => {
     const { panel, fetchMock, offered } = await fitShown();
     expect(offered.map((choice) => choice.var)).toEqual(['Sv', 'dive_fit', 'dive_u99']);
     expect(panel.sourceIds).toEqual([SV_ID]);
@@ -1156,12 +1170,13 @@ describe('lines', () => {
     });
     await store().show(SID, 'lines');
     await store().addChoice(store().choice!.choices[1]);
-    expect(store().layers.map((entry) => entry.id)).toEqual(['S/lines/ds/Sv', LINE_A_ID]);
+    expect(store().layers.map((entry) => entry.id)).toEqual([LINE_A_ID]);
     age();
     const panel = fakePanel();
     await store().attach(panel);
     await vi.waitFor(() => expect(asked).toBe(2));
-    await vi.waitFor(() => expect(layer(LINE_A_ID)?.state).toBe('shown'));
+    // Read again; with no value row it says it needs one.
+    await vi.waitFor(() => expect(layer(LINE_A_ID)?.error).toBe(NEEDS_VALUE));
     expect(fetchMock).toHaveBeenCalledWith('/api/sessions/S/steps/lines/artifacts?output=ds', expect.anything());
     expect(handed(panel)).toHaveLength(1);
   });
@@ -1182,7 +1197,7 @@ describe('lines', () => {
     expect(handed(panel)).toEqual([]);
   });
 
-  it('adds the value once when several lines are added at once', async () => {
+  it('adds no value when several lines are added at once', async () => {
     mockApi({ [SV]: svWithLines(), ...lineRoutes('dive_fit'), ...lineRoutes('dive_u99') });
     const panel = fakePanel();
     await store().attach(panel);
@@ -1190,14 +1205,9 @@ describe('lines', () => {
     const offered = store().choice!.choices;
     await Promise.all([store().addChoice(offered[1]), store().addChoice(offered[2])]);
     await settle();
-    expect(panel.addSource).toHaveBeenCalledTimes(1);
-    expect(panel.retry).not.toHaveBeenCalled();
-    expect(panel.replaceSource).not.toHaveBeenCalled();
-    expect(store().layers.map((entry) => [entry.id, entry.state]).sort()).toEqual([
-      [SV_ID, 'shown'],
-      [FIT_ID, 'shown'],
-      ['S/sv/ds_Sv/dive_u99', 'shown'],
-    ]);
+    expect(panel.addSource).not.toHaveBeenCalled();
+    expect(store().layers.map((entry) => entry.id).sort()).toEqual([FIT_ID, 'S/sv/ds_Sv/dive_u99']);
+    expect(handed(panel)).toHaveLength(2 * instances.length);
   });
 
   it('says a line needs a value once the last value row goes, and draws it again when one comes', async () => {

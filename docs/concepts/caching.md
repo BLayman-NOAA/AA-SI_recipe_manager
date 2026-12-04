@@ -9,6 +9,36 @@ compute the same thing loads the checkpoint instead. So:
 - changing one parameter re-runs only the steps it affects;
 - per-file chains are cached per file.
 
+A recipe input counts by the value a step uses, wherever that value was set:
+the recipe's `default`, `inputs:` in a run config, `--input`, or a value set in
+the client. Writing a value you tried with `--input` into the recipe as its
+default keeps every result cached since this rule (2026-11-30).
+
+Checkpoints saved before this rule recorded only the values a run passed. They
+are still found: when a step has nothing at its hash, the run looks at the hash
+the earlier rule gives and uses an entry there. The run then also records that
+entry under the current hash, as a small alias file that points at the same
+data, so later runs find it at the current hash whatever way the value is set.
+Try a value with `--input`, run once, then write it into the recipe as the
+default: the next run still loads every step. Previews, `step_artifacts` and
+`explain-cache` only read; they record nothing. The run log and the run
+manifest list the steps served by earlier entries and the steps recorded, and
+`clean --stale` keeps an earlier entry an alias points at. If the earlier entry
+is deleted, the alias stops counting and the step computes again. A run with
+`--force` computes everything and saves it under the current hash.
+
+A step whose wiring (`inputs:`) reads an input left at its default has no
+earlier entry to fall back on, since the earlier rule did not pass that value to
+the step at all. It computes once, with the steps after it.
+
+A fingerprinted folder input left at its default was hashed by name under the
+earlier rule, not by its contents, so an entry saved then may hold the result
+of other contents. It is not used: the step computes once, with the steps
+after it. The exception is a step whose op param fingerprints the same folder
+the same way, which put the contents in the earlier hash too; its earlier
+entry is still used. From then on the folder is tracked: add or change a file
+and the step computes again.
+
 Checkpoints go under `--user-cache-dir` (default `./recipe_cache`), which can
 be a local folder or a `gs://` bucket.
 

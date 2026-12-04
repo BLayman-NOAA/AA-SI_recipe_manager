@@ -24,6 +24,8 @@ Tier policy (see ``global_cache_plan.md`` §4.2, §9.3):
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -32,6 +34,26 @@ if TYPE_CHECKING:
 USER_TIER = "user"
 SURVEY_TIER = "survey"
 CACHE_WRITE_TIERS = (USER_TIER, SURVEY_TIER)
+#: Threads asking remote cache tiers what they hold.
+PROBE_THREADS = 8
+
+
+def probe_map(fn: Callable[[Any], Any], items: list[Any], remote: bool) -> list[Any]:
+    """``fn`` over ``items``, in threads when a remote tier answers each call.
+
+    Args:
+        fn: A cache probe.
+        items: What to probe.
+        remote: Whether a probed tier is remote, where each call waits on the
+            network.
+
+    Returns:
+        The results in the order of ``items``.
+    """
+    if not remote or len(items) < 2:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=PROBE_THREADS) as pool:
+        return list(pool.map(fn, items))
 
 
 @runtime_checkable
@@ -86,6 +108,7 @@ class TieredCheckpointStore:
         user: CheckpointManager,
         survey: CheckpointManager | None = None,
         write_tier: str = USER_TIER,
+        legacy_hashes: Mapping[str, str] | None = None,
     ) -> None:
         if write_tier not in CACHE_WRITE_TIERS:
             raise ValueError(
@@ -109,6 +132,13 @@ class TieredCheckpointStore:
             self._read_order = [USER_TIER] + (
                 [SURVEY_TIER] if survey is not None else []
             )
+        # Step hashes under the earlier pipeline input rule, where they differ
+        # (see ``compute_step_fingerprints``). Entries saved before the rule
+        # changed sit at these addresses and are still read.
+        self._legacy_hashes: dict[str, str] = dict(legacy_hashes or {})
+        # Current hash of each step adopt_legacy switched to its earlier hash.
+        self._adopted: dict[str, str] = {}
+        self._remote = any(not m.location.is_local for m in self._managers.values())
         self._hit_tier: dict[str, str] = {}
         # Per-instance (map_over/sweep) hit tier, keyed by (step_id, instance_hash).
         self._instance_hit_tier: dict[tuple[str, str], str] = {}
@@ -126,6 +156,138 @@ class TieredCheckpointStore:
     def tier_roots(self) -> dict[str, str]:
         """Tier name -> cache root URL, for the run manifest."""
         return {name: str(mgr.location) for name, mgr in self._managers.items()}
+
+    @property
+    def legacy_hashes(self) -> dict[str, str]:
+        """Earlier-rule hashes of the steps :meth:`adopt_legacy` did not switch.
+
+        Fanned out steps among them have their instances looked up at both
+        addresses, and recorded at the current one (:meth:`write_alias`).
+        """
+        return dict(self._legacy_hashes)
+
+    def adopt_legacy(self, skip: Collection[str] = ()) -> dict[str, str]:
+        """Switch each step held only at its earlier-rule hash to that hash.
+
+        A step whose entry was saved before the pipeline input rule changed
+        has nothing at its current hash. Such a step is addressed by its
+        earlier hash, in every tier, until :meth:`alias_adopted` records the
+        entry at its current hash. An address holds the step when a read tier
+        holds its entry there, or the user tier its side effect marker.
+
+        Args:
+            skip: Steps left at their current hash, such as forced steps and
+                fanned out steps, which hold no entry of their own.
+
+        Returns:
+            The hash each step is addressed by now.
+        """
+        current = self._managers[USER_TIER].hashes
+        pending = sorted(set(self._legacy_hashes) - set(skip))
+
+        def only_at_legacy(step_id: str) -> bool:
+            if self._holding(step_id, current[step_id]) is not None:
+                return False
+            legacy = self._legacy_hashes[step_id]
+            if self._holding(step_id, legacy) is None:
+                return False
+            return not self.aliased_elsewhere(step_id, legacy, current[step_id])
+
+        found = probe_map(only_at_legacy, pending, self._remote)
+        for step_id, only in zip(pending, found):
+            if not only:
+                continue
+            legacy = self._legacy_hashes.pop(step_id)
+            self._adopted[step_id] = current[step_id]
+            current[step_id] = legacy
+            for manager in self._managers.values():
+                manager.use_hash(step_id, legacy)
+        return current
+
+    def alias_adopted(self) -> set[str]:
+        """Record each adopted step's entry at its current hash, and use that.
+
+        See :meth:`write_alias`. A step whose alias cannot be written, because
+        an artifact of its earlier entry is gone, goes back to its current
+        hash as well: the run computes it, and saves it at that address.
+
+        Returns:
+            The steps whose alias was written.
+        """
+        steps = sorted(self._adopted)
+        earlier = self._managers[USER_TIER].hashes
+        done = self.write_aliases(
+            [(step_id, self._adopted[step_id], earlier[step_id]) for step_id in steps]
+        )
+        for step_id in steps:
+            current = self._adopted.pop(step_id)
+            for manager in self._managers.values():
+                manager.use_hash(step_id, current)
+            with self._lock:
+                self._hit_tier.pop(step_id, None)
+        return {step_id for step_id, written in zip(steps, done) if written}
+
+    def write_aliases(self, items: list[tuple[str, str, str]]) -> list[bool]:
+        """:meth:`write_alias` over ``(step_id, step_hash, earlier_hash)`` items."""
+        return probe_map(lambda item: self.write_alias(*item), items, self._remote)
+
+    def write_alias(self, step_id: str, step_hash: str, earlier_hash: str) -> bool:
+        """Record the entry held at ``earlier_hash`` at ``step_hash`` too.
+
+        The alias sidecar goes to the write tier, or the user tier for a side
+        effect marker, and points at the entry's artifacts where they are (see
+        ``CheckpointManager.write_alias``).
+
+        Args:
+            step_id: The step.
+            step_hash: Its current hash, or an instance's current address.
+            earlier_hash: The hash or address the entry was saved at.
+
+        Returns:
+            Whether an alias was written; False when no tier holds a complete
+            entry at ``earlier_hash``, or it is recorded at another hash
+            already (:meth:`aliased_elsewhere`).
+        """
+        found = self._holding(step_id, earlier_hash)
+        if found is None or self.aliased_elsewhere(step_id, earlier_hash, step_hash):
+            return False
+        tier, meta = found
+        target = USER_TIER if meta.marker else self.write_tier
+        return self._managers[target].write_alias(
+            meta, step_hash, self._managers[tier]
+        )
+
+    def aliased_elsewhere(
+        self, step_id: str, earlier_hash: str, step_hash: str
+    ) -> bool:
+        """Whether a run recorded the entry at ``earlier_hash`` at another hash.
+
+        Given the values a run passed, an entry saved under the earlier rule
+        has one current hash, unless the contents of a fingerprinted folder
+        left at its default changed since. A run that found the entry
+        recorded it at the current hash of that time; once that hash moved,
+        the entry no longer holds what the step computes, and is not used.
+        """
+        return any(
+            manager.aliased_to(step_id, earlier_hash) not in (None, step_hash)
+            for manager in self._managers.values()
+        )
+
+    def _holding(self, step_id: str, step_hash: str) -> tuple[str, Any] | None:
+        """The tier and sidecar of the entry a run reads at ``step_hash``.
+
+        A data entry counts in a read tier, a side effect marker in the user
+        tier.
+        """
+        for tier, manager in self._managers.items():
+            meta = manager.read_meta(step_id, step_hash)
+            if meta is None or meta.step_hash != step_hash:
+                continue
+            if meta.marker and tier == USER_TIER:
+                return tier, meta
+            if not meta.marker and tier in self._read_order:
+                return tier, meta
+        return None
 
     def hit_tier(
         self, step_id: str, *, instance_hash: str | None = None
@@ -277,6 +439,25 @@ class TieredCheckpointStore:
                     if instance_hash is not None:
                         self._instance_hit_tier[(step_id, instance_hash)] = tier
                 return True
+        return False
+
+    def saved_as_none(self, step_id: str, *, instance_hash: str) -> bool:
+        """Whether a read of this instance would give None for every output.
+
+        Asks the first read tier that holds its checkpoint, as :meth:`load`
+        does. False when no tier holds one, and for an entry saved before
+        sidecars recorded which outputs are None.
+        """
+        for tier in self._read_order:
+            found = self._managers[tier].saved_as_none(
+                step_id, instance_hash=instance_hash
+            )
+            if found is None:
+                continue
+            if found:
+                with self._lock:
+                    self._instance_hit_tier[(step_id, instance_hash)] = tier
+            return found
         return False
 
     def recorded_artifacts(self, step_id: str) -> list[str] | None:

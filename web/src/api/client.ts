@@ -43,6 +43,18 @@ export function isApiError(error: unknown, code: string): error is ApiError {
   return error instanceof ApiError && error.error === code;
 }
 
+/**
+ * An error's message to show. A route the server does not have, or has
+ * without the method asked, means the server was started before this page
+ * was built, so it says to restart it.
+ */
+export function serverMessage(error: Error | null): string {
+  if (isApiError(error, 'not_found') || isApiError(error, 'method_not_allowed')) {
+    return 'The server is older than this page and lacks this feature. Restart aa-recipe serve.';
+  }
+  return error?.message ?? '';
+}
+
 /** The messages of an edit refusal: the 422's problems, else its message. */
 export function editProblems(error: Error): string[] {
   const details = error instanceof ApiError ? error.details : null;

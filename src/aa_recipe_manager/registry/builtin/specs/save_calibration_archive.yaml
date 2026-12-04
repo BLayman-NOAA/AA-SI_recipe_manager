@@ -6,9 +6,9 @@ description: >
   remote. Mark the step regenerate: always in a recipe.
 notes: >
   Writes channel_mapping.yaml and calibration_provenance.yaml at the top of
-  archive_dir, and one file per standardized channel under
-  Standardized_Reports/, the same files a local run writes to
-  single_channel_calibration_files/. The channel files are named by each
+  archive_dir, and one file per standardized channel the mapping uses under
+  Standardized_Reports/: the channels it names and the sources of any record
+  it averaged or merged. Unused channels are left out. The channel files are named by each
   channel's calibration file key, which is what the mapping refers to, so the
   archive resolves against itself.
 

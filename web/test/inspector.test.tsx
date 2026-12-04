@@ -26,6 +26,7 @@ import {
   makeSession,
   mockApi,
   nestedInputGraph,
+  olderServerSession,
   previewStep,
   renderWithClient,
   runConfigBlock,
@@ -359,6 +360,30 @@ describe('Inspector', () => {
     expect(document.querySelector('details.rc-row-details summary')).toHaveTextContent('nunset');
   });
 
+  it('shows the default on disk for a value changed in the session', async () => {
+    const session = makeSession();
+    session.inputs.declared[0] = { ...session.inputs.declared[0], default: 4, value: 4, source: 'session' };
+    session.inputs.values = { n: 4 };
+    session.inputs.unsaved = [{ name: 'n', document: 'with_sub.yaml', default: 3, value: 4 }];
+    mockApi({ [`GET /api/sessions/${SID}`]: session });
+    useSessionStore.getState().setSid(SID);
+    useView.getState().select({ kind: 'inputsBox', id: 'inputs' });
+    renderWithClient(<Inspector />);
+    expect(await screen.findByText('Recipe inputs')).toBeInTheDocument();
+    const row = document.querySelector('details.rc-row-details')!;
+    expect(row).toHaveTextContent('default3');
+  });
+
+  it('lists the recipe inputs of a session from a server older than the page', async () => {
+    mockApi({ [`GET /api/sessions/${SID}`]: olderServerSession(makeSession()) });
+    useSessionStore.getState().setSid(SID);
+    useView.getState().select({ kind: 'inputsBox', id: 'inputs' });
+    renderWithClient(<Inspector />);
+    expect(await screen.findByText('Recipe inputs')).toBeInTheDocument();
+    const row = document.querySelector('details.rc-row-details')!;
+    expect(row).toHaveTextContent('default3');
+  });
+
   it('gives each form its own field ids when the inspector and the Inputs pane are both open', async () => {
     openSession(withSubGraph);
     useView.getState().select({ kind: 'inputsBox', id: 'inputs' });
@@ -443,7 +468,12 @@ describe('Inspector', () => {
   it('shows the run config file, its inputs with what becomes of each and its settings for the box', async () => {
     const base = makeSession();
     const session = makeSession({
-      inputs: { declared: [{ ...base.inputs.declared[0], source: 'session', value: 7 }], values: { n: 7 } },
+      inputs: {
+        declared: [{ ...base.inputs.declared[0], source: 'session', value: 7 }],
+        values: { n: 7 },
+        unsaved: [],
+        kept: ['n'],
+      },
       run_config: runConfigBlock({
         contents: { inputs: { n: 5, stray: 'x' }, settings: { user_cache_dir: './u', temp_dir: null } },
         unused_inputs: ['stray'],
@@ -466,7 +496,7 @@ describe('Inspector', () => {
     expect(row('stray')).toHaveTextContent('not used by this recipe');
     expect(row('user_cache_dir')).toHaveTextContent('./u');
     expect(row('temp_dir')).toHaveTextContent('null');
-    expect(within(pane).getByRole('button', { name: 'Open the Run Config pane' })).toBeInTheDocument();
+    expect(within(pane).getByRole('button', { name: 'Open the Config pane' })).toBeInTheDocument();
   });
 
   it('lists an outputs box with where each output goes', async () => {
@@ -655,7 +685,7 @@ describe('Inspector edit forms', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('shows a value the run config sets read only, with a way to the Run Config pane', async () => {
+  it('shows a value the run config sets read only, with a way to the Config pane', async () => {
     const user = userEvent.setup();
     const session = editableSession({ graph: withSubGraph, version: 2, run_config: runConfigBlock() });
     session.inputs.declared[0] = { ...session.inputs.declared[0], source: 'config', value: 4 };
@@ -667,11 +697,11 @@ describe('Inspector edit forms', () => {
     useView.getState().select({ kind: 'step', id: 'seed' });
     renderWithClient(<Inspector />);
 
-    const line = await screen.findByText(/Set in with_sub\.config\.yaml; edit it in the Run Config pane/);
+    const line = await screen.findByText(/Set in with_sub\.config\.yaml; edit it in the Config pane/);
     const field = line.closest('.rc-field') as HTMLElement;
     expect(field).toHaveTextContent('4');
     expect(field.querySelector('input, textarea')).toBeNull();
-    await user.click(within(field).getByRole('button', { name: 'Open Run Config' }));
+    await user.click(within(field).getByRole('button', { name: 'Open Config' }));
     expect(setActive).toHaveBeenCalledTimes(1);
     useDock.setState({ api: null });
   });
@@ -1127,37 +1157,30 @@ describe('Inspector edit forms', () => {
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
   });
 
-  it('sends a recipe input default to its file before the session values', async () => {
+  it('sends a recipe input value to the session, with Apply below the inputs', async () => {
     const user = userEvent.setup();
     const put = vi.fn((_init: RequestInit | undefined) => editableSession());
-    const { post, fetchMock } = openEditable(withSubGraph, { [`PUT /api/sessions/${SID}/inputs`]: put });
+    const { post } = openEditable(withSubGraph, { [`PUT /api/sessions/${SID}/inputs`]: put });
     useView.getState().select({ kind: 'inputsBox', id: 'inputs' });
     renderWithClient(<Inspector />);
 
     expect(await screen.findByText('Recipe inputs')).toBeInTheDocument();
     const row = document.querySelector<HTMLDetailsElement>('details.rc-row-details')!;
     await user.click(row.querySelector('summary')!);
-    await user.click(within(row).getByRole('button', { name: 'Change the default in with_sub.yaml' }));
-    const fallback = within(row).getByLabelText('default in with_sub.yaml');
-    expect(fallback).toHaveValue(3);
-    await user.clear(fallback);
-    await user.type(fallback, '4');
+    expect(within(row).queryByRole('button', { name: /Change the default/ })).toBeNull();
+    const apply = screen.getByRole('button', { name: 'Apply' });
+    // Apply comes after the rows, with the space of a form's action row.
+    expect(row.compareDocumentPosition(apply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(apply.parentElement).toHaveClass('rc-form-actions');
+
     const value = within(row).getByLabelText('n');
     await user.clear(value);
     await user.type(value, '5');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await user.click(apply);
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-    expect(sent(post)).toMatchObject({
-      operations: [
-        { kind: 'set_recipe_input', document: 'with_sub.yaml', name: 'n', field: 'default', value: 4, position: null },
-      ],
-    });
     expect(sent(put)).toEqual({ values: { n: 5 } });
-    const order = fetchMock.mock.calls
-      .map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)
-      .filter((key) => key === EDITS || key.startsWith('PUT'));
-    expect(order).toEqual([EDITS, `PUT /api/sessions/${SID}/inputs`]);
+    expect(post).not.toHaveBeenCalled();
   });
 });
 
@@ -1343,7 +1366,7 @@ describe('edits not applied', () => {
     await waitFor(() => expect(notApplied(fieldOf('offset', row))).toBeNull());
   });
 
-  it('marks a recipe input draft and a default draft not applied in the inputs box', async () => {
+  it('marks a recipe input draft not applied in the inputs box, in the pending tint', async () => {
     const user = userEvent.setup();
     openEditable(withSubGraph);
     useView.getState().select({ kind: 'inputsBox', id: 'inputs' });
@@ -1352,15 +1375,10 @@ describe('edits not applied', () => {
     expect(await screen.findByText('Recipe inputs')).toBeInTheDocument();
     const row = document.querySelector<HTMLDetailsElement>('details.rc-row-details')!;
     await user.click(row.querySelector('summary')!);
-    await user.click(within(row).getByRole('button', { name: 'Change the default in with_sub.yaml' }));
-    expect(notApplied(fieldOf('default in with_sub.yaml', row))).toBeNull();
-    await user.clear(within(row).getByLabelText('default in with_sub.yaml'));
-    await user.type(within(row).getByLabelText('default in with_sub.yaml'), '4');
-    expect(notApplied(fieldOf('default in with_sub.yaml', row))).not.toBeNull();
     expect(notApplied(fieldOf('n', row))).toBeNull();
     await user.clear(within(row).getByLabelText('n'));
     await user.type(within(row).getByLabelText('n'), '5');
-    expect(notApplied(fieldOf('n', row))).not.toBeNull();
+    expect(notApplied(fieldOf('n', row))).toHaveClass('rc-badge-pending');
   });
 });
 

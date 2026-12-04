@@ -1,4 +1,4 @@
-// The Run Config pane (FR-84 to FR-86, UC-13): the file in use and who shares
+// The Config pane (FR-84 to FR-86, UC-13): the file in use and who shares
 // it, Choose Config and Create Config, and the form's two ways to apply it.
 import type { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -44,7 +44,7 @@ function declared(nSource: InputField['source'] = 'config', nValue: unknown = 5)
 
 function configSession(overrides: Partial<SessionDocument> = {}): SessionDocument {
   return makeSession({
-    inputs: { declared: declared(), values: { n: 5, m: 2 } },
+    inputs: { declared: declared(), values: { n: 5, m: 2 }, unsaved: [], kept: [] },
     run_config: runConfigBlock({
       user_cache_dir: './u',
       executor: 'dask',
@@ -158,7 +158,7 @@ describe('the run config form', () => {
   });
 });
 
-describe('the Run Config pane', () => {
+describe('the Config pane', () => {
   it('names the file in use and the recipes sharing it, and says a save writes the file now', async () => {
     open(configSession());
     renderWithClient(<RunConfigPane />);
@@ -446,15 +446,15 @@ describe('the Run Config pane', () => {
   it('creates a config for a copied recipe and fills its required input (UC-13)', async () => {
     const user = userEvent.setup();
     const n = { ...makeSession().inputs.declared[0], required: true, source: 'missing' as const, value: null };
-    const none = makeSession({ inputs: { declared: [n], values: {} } });
+    const none = makeSession({ inputs: { declared: [n], values: {}, unsaved: [], kept: [] } });
     const created = makeSession({
       version: 1,
-      inputs: { declared: [n], values: {} },
+      inputs: { declared: [n], values: {}, unsaved: [], kept: [] },
       run_config: runConfigBlock({ contents: { inputs: { n: null }, settings: { user_cache_dir: null } } }),
     });
     const filled = makeSession({
       version: 2,
-      inputs: { declared: [{ ...n, source: 'config', value: 4 }], values: { n: 4 } },
+      inputs: { declared: [{ ...n, source: 'config', value: 4 }], values: { n: 4 }, unsaved: [], kept: [] },
       run_config: runConfigBlock({ contents: { inputs: { n: 4 }, settings: { user_cache_dir: './c' } } }),
     });
     const fetchMock = open(none, {

@@ -6,6 +6,7 @@ import {
   isClientError,
   isNetworkError,
   NETWORK_ERROR_STATUS,
+  serverMessage,
 } from '../src/api/client';
 
 function respond(body: string | null, status = 200) {
@@ -91,6 +92,20 @@ describe('apiGet', () => {
     const error = await failure(apiGet('/api/nope'));
     expect(error.status).toBe(404);
     expect(error.message).toBe('Not Found');
+  });
+});
+
+describe('serverMessage', () => {
+  const restart = 'The server is older than this page and lacks this feature. Restart aa-recipe serve.';
+
+  it('says to restart a server that lacks the route or its method', () => {
+    expect(serverMessage(new ApiError(404, 'not_found', 'Not Found'))).toBe(restart);
+    expect(serverMessage(new ApiError(405, 'method_not_allowed', 'Method Not Allowed'))).toBe(restart);
+  });
+
+  it("gives any other error's own message, and nothing for none", () => {
+    expect(serverMessage(new ApiError(404, 'FileNotFoundError', 'Folder not found: C:/x'))).toBe('Folder not found: C:/x');
+    expect(serverMessage(null)).toBe('');
   });
 });
 

@@ -753,6 +753,11 @@ def test_save_as_elsewhere(client, config, root, tmp_path):
     outside = post(client, sid, "save-as", {"path": (tmp_path / "w2.yaml").as_posix()})
     assert outside.status_code == 403
     assert outside.json()["error"] == "PathNotAllowed"
+    for dry_run in (True, False):
+        body = {"path": "gs://bucket/w2.yaml", "dry_run": dry_run}
+        remote = post(client, sid, "save-as", body)
+        assert remote.status_code == 400
+        assert "is a remote URL; choose a local path." in remote.json()["message"]
 
     preview = post(
         client, sid, "save-as", {"path": target.as_posix(), "dry_run": True}
@@ -795,3 +800,298 @@ def test_recipe_schema(client):
     response = client.get("/api/schema/recipe")
     assert response.status_code == 200
     assert "steps" in response.json()["properties"]
+
+
+def set_inputs(client, sid: str, values: dict) -> dict:
+    response = client.put(
+        f"/api/sessions/{sid}/inputs", json={"values": values}, headers=HEADERS
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def field_of(session: dict, name: str) -> dict:
+    (field,) = [f for f in session["inputs"]["declared"] if f["name"] == name]
+    return field
+
+
+def legacy_value(client, sid: str, name: str, value) -> dict:
+    """Give a session a value kept apart from its files, as sessions once did."""
+    session = client.app.state.sessions._get(sid)
+    session.record["inputs"][name] = value
+    session.save()
+    return client.get(f"/api/sessions/{sid}").json()
+
+
+def test_an_applied_value_is_an_unsaved_edit_of_the_default(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    before = set_inputs(client, sid, {"n": 3})
+    assert before["dirty"] == [] and before["inputs"]["unsaved"] == []
+    session = set_inputs(client, sid, {"n": 4})
+    assert session["dirty"] == ["with_sub.yaml"]
+    assert session["inputs"]["unsaved"] == [
+        {"name": "n", "document": "with_sub.yaml", "default": 3, "value": 4}
+    ]
+    assert session["inputs"]["kept"] == []
+    assert session["history"]["undo_kind"] == "set_recipe_input"
+    assert field_of(session, "n")["source"] == "session"
+    assert "    default: 4\n" in text_of(client, sid, "with_sub.yaml")
+    assert "    default: 3\n" in (root / "with_sub.yaml").read_text()
+
+    saved = post(client, sid, "save").json()
+    assert saved["written"] == [(root / "with_sub.yaml").as_posix()]
+    after = saved["session"]
+    assert after["dirty"] == [] and after["inputs"]["unsaved"] == []
+    field = field_of(after, "n")
+    assert (field["source"], field["default"], field["value"]) == ("default", 4, 4)
+    assert "    default: 4\n" in (root / "with_sub.yaml").read_text()
+    assert step_hashes(after) == step_hashes(session)
+
+
+def test_undo_and_redo_take_an_applied_value_back_and_forth(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    set_inputs(client, sid, {"n": 4})
+    undone = post(client, sid, "undo").json()["session"]
+    assert undone["dirty"] == [] and undone["inputs"]["unsaved"] == []
+    assert (field_of(undone, "n")["source"], field_of(undone, "n")["value"]) == (
+        "default",
+        3,
+    )
+    redone = post(client, sid, "redo").json()["session"]
+    assert (field_of(redone, "n")["source"], field_of(redone, "n")["value"]) == (
+        "session",
+        4,
+    )
+
+
+def test_undo_after_save_leaves_the_file_and_marks_the_value(client, root):
+    recipe = root / "with_sub.yaml"
+    sid = open_at(client, recipe)["id"]
+    set_inputs(client, sid, {"n": 4})
+    post(client, sid, "save")
+    disk = recipe.read_bytes()
+    session = post(client, sid, "undo").json()["session"]
+    assert recipe.read_bytes() == disk
+    assert session["dirty"] == ["with_sub.yaml"]
+    assert (field_of(session, "n")["source"], field_of(session, "n")["value"]) == (
+        "session",
+        3,
+    )
+    assert session["inputs"]["unsaved"] == [
+        {"name": "n", "document": "with_sub.yaml", "default": 4, "value": 3}
+    ]
+
+
+def test_a_text_edit_of_a_default_is_an_unsaved_value(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    operation = {
+        "kind": "set_recipe_input",
+        "document": "with_sub.yaml",
+        "name": "n",
+        "field": "default",
+        "value": 8,
+    }
+    session = edit(client, sid, operation)["session"]
+    assert field_of(session, "n")["source"] == "session"
+    assert session["inputs"]["unsaved"][0]["value"] == 8
+
+
+def test_a_value_kept_apart_from_the_files_is_folded_on_save(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    session = legacy_value(client, sid, "n", 4)
+    assert session["dirty"] == []
+    assert session["inputs"]["unsaved"] == [
+        {"name": "n", "document": "with_sub.yaml", "default": 3, "value": 4}
+    ]
+    saved = post(client, sid, "save").json()
+    assert saved["written"] == [(root / "with_sub.yaml").as_posix()]
+    field = field_of(saved["session"], "n")
+    assert (field["source"], field["default"], field["value"]) == ("default", 4, 4)
+    assert "    default: 4\n" in (root / "with_sub.yaml").read_text()
+
+
+def test_save_writes_the_value_and_the_edits_together(client, root):
+    leaf = root / "sub" / "leaf.yaml"
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    edit(client, sid, SET_K)
+    set_inputs(client, sid, {"n": 5})
+    saved = post(client, sid, "save").json()
+    assert sorted(saved["written"]) == sorted(
+        [(root / "with_sub.yaml").as_posix(), leaf.resolve().as_posix()]
+    )
+    assert b"      k: 7\n" in leaf.read_bytes()
+    assert "    default: 5\n" in (root / "with_sub.yaml").read_text()
+
+
+def test_a_value_equal_to_the_default_is_dropped_on_save(client, root):
+    original = (root / "with_sub.yaml").read_bytes()
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    session = set_inputs(client, sid, {"n": 3})
+    assert session["inputs"]["unsaved"] == []
+    saved = post(client, sid, "save").json()
+    assert saved["written"] == []
+    assert saved["session"]["inputs"]["unsaved"] == []
+    (field,) = [f for f in saved["session"]["inputs"]["declared"] if f["name"] == "n"]
+    assert field["source"] == "default"
+    assert (root / "with_sub.yaml").read_bytes() == original
+
+
+def test_a_failed_save_keeps_the_value(client, root):
+    recipe = root / "with_sub.yaml"
+    sid = open_at(client, recipe)["id"]
+    legacy_value(client, sid, "n", 6)
+    # The sync before a save reloads a clean file, so the root must be dirty.
+    edit(client, sid, set_n(4))
+    edit(client, sid, SET_K)
+    before = post(client, sid, "undo").json()["session"]
+    assert before["history"]["can_redo"] is True
+    recipe.write_text(recipe.read_text() + "# changed elsewhere\n")
+    disk = recipe.read_bytes()
+    response = post(client, sid, "save")
+    assert response.status_code == 409, response.text
+    assert recipe.read_bytes() == disk
+    session = client.get(f"/api/sessions/{sid}").json()
+    assert [u["name"] for u in session["inputs"]["unsaved"]] == ["n"]
+    assert "default: 6" not in text_of(client, sid, "with_sub.yaml")
+    # The undone value edits leave no trace on the redo stack.
+    for key in ("can_undo", "undo_kind", "can_redo", "redo_kind"):
+        assert session["history"][key] == before["history"][key]
+    assert session["version"] > before["version"]
+
+
+def test_a_value_the_run_config_sets_is_kept(client, root):
+    (root / "with_sub.config.yaml").write_text("inputs:\n  n: 2\n", encoding="utf-8")
+    original = (root / "with_sub.yaml").read_bytes()
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    session = set_inputs(client, sid, {"n": 4})
+    assert session["inputs"]["unsaved"] == []
+    assert session["inputs"]["kept"] == ["n"]
+    saved = post(client, sid, "save").json()
+    assert (root / "with_sub.yaml").read_bytes() == original
+    assert saved["session"]["inputs"]["values"]["n"] == 4
+
+
+def test_save_as_writes_the_value_into_the_copy(client, root):
+    original = (root / "with_sub.yaml").read_bytes()
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    set_inputs(client, sid, {"n": 9})
+
+    preview = post(client, sid, "save-as", {"path": "v2.yaml", "dry_run": True})
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["session"]["inputs"]["unsaved"][0]["value"] == 9
+    assert not (root / "v2.yaml").exists()
+
+    saved = post(client, sid, "save-as", {"path": "v2.yaml"})
+    assert saved.status_code == 200, saved.text
+    session = saved.json()["session"]
+    assert session["origin"] == (root / "v2.yaml").as_posix()
+    assert session["inputs"]["unsaved"] == []
+    assert "    default: 9\n" in (root / "v2.yaml").read_text()
+    assert (root / "with_sub.yaml").read_bytes() == original
+
+
+def test_save_as_reports_steps_a_config_left_behind_rehashes(client, root):
+    (root / "with_sub.config.yaml").write_text("inputs:\n  n: 2\n", encoding="utf-8")
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    body = {"path": "other/v2.yaml", "copy_config": False, "dry_run": True}
+    preview = post(client, sid, "save-as", body)
+    assert preview.status_code == 200, preview.text
+    assert "seed" in preview.json()["result"]["rehashed"]
+
+
+def test_a_value_of_the_wrong_type_is_refused(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    for value in ("abc", 2.5, True):
+        response = client.put(
+            f"/api/sessions/{sid}/inputs",
+            json={"values": {"n": value}},
+            headers=HEADERS,
+        )
+        assert response.status_code == 400, value
+        assert response.json()["error"] == "ValueError"
+        assert "declared int" in response.json()["message"]
+    assert set_inputs(client, sid, {"n": 4})["inputs"]["unsaved"][0]["value"] == 4
+
+
+def test_input_values_are_checked_against_the_declared_type():
+    from aa_recipe_manager.editing import check_input_value
+
+    for declared, good, bad in (
+        ("int", [3, -1], ["3", 3.5, True]),
+        ("float", [3, 3.5], ["3.5", False]),
+        ("bool", [True, False], [1, "true"]),
+        ("str", ["x", 3], []),
+        ("path", ["./a"], []),
+        ("list", [[1], "x"], []),
+    ):
+        for value in good + [None]:
+            check_input_value("x", value, declared)
+        for value in bad:
+            with pytest.raises(ValueError):
+                check_input_value("x", value, declared)
+
+
+def test_revert_drops_the_session_values(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    session = set_inputs(client, sid, {"n": 4})
+    reverted = post(client, sid, "revert", {"version": session["version"]}).json()
+    assert reverted["inputs"]["unsaved"] == []
+    (field,) = [f for f in reverted["inputs"]["declared"] if f["name"] == "n"]
+    assert (field["source"], field["value"]) == ("default", 3)
+
+
+def test_a_float_over_a_whole_number_default_is_not_the_default():
+    from aa_recipe_manager.server.sessions import same_value
+
+    assert same_value(3, 3) and same_value({"a": [1, "x"]}, {"a": [1, "x"]})
+    assert not same_value(3.0, 3)
+    assert not same_value("3", 3)
+
+
+def test_a_nan_default_sent_back_as_text_does_not_block_apply(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    text = text_of(client, sid, "with_sub.yaml").replace(
+        "inputs:\n",
+        "inputs:\n  gain:\n    type: float\n    default: .nan\n"
+        "  levels:\n    type: list\n    default: [1.0, .inf]\n",
+        1,
+    )
+    edited = edit(
+        client, sid, {"kind": "replace_text", "document": "with_sub.yaml", "text": text}
+    )["session"]
+    gain, levels = field_of(edited, "gain"), field_of(edited, "levels")
+    assert (gain["source"], gain["value"]) == ("session", ".nan")
+    assert (levels["source"], levels["value"]) == ("session", [1.0, ".inf"])
+
+    values = {"n": 4, "gain": ".nan", "levels": [1, ".inf"]}
+    session = set_inputs(client, sid, values)
+
+    assert field_of(session, "n")["value"] == 4
+    assert field_of(session, "gain")["value"] == ".nan"
+    assert field_of(session, "levels")["value"] == [1.0, ".inf"]
+    now = text_of(client, sid, "with_sub.yaml")
+    assert "    default: .nan\n" in now and "    default: [1.0, .inf]\n" in now
+    assert "    default: 4\n" in now
+    undone = post(client, sid, "undo").json()["session"]
+    assert field_of(undone, "n")["value"] == 3
+    assert field_of(undone, "gain")["value"] == ".nan"
+
+    refused = client.put(
+        f"/api/sessions/{sid}/inputs",
+        json={"values": {"gain": ".inf"}},
+        headers=HEADERS,
+    )
+    assert refused.status_code == 400
+    assert "declared float" in refused.json()["message"]
+
+
+def test_leaving_a_value_out_puts_back_the_default_on_disk(client, root):
+    sid = open_at(client, root / "with_sub.yaml")["id"]
+    set_inputs(client, sid, {"n": 4})
+    session = set_inputs(client, sid, {})
+    assert session["dirty"] == [] and session["inputs"]["unsaved"] == []
+    assert (field_of(session, "n")["source"], field_of(session, "n")["value"]) == (
+        "default",
+        3,
+    )
+    assert session["history"]["can_undo"] is True

@@ -156,7 +156,7 @@ export function targetText(graph: Graph, target: BindingTarget, configFile: stri
     case 'session':
       return 'Set in this session';
     case 'config':
-      return `Set in ${configFile ?? 'the run config file'}; edit it in the Run Config pane`;
+      return `Set in ${configFile ?? 'the run config file'}; edit it in the Config pane`;
   }
 }
 

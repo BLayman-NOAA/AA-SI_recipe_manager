@@ -11,8 +11,12 @@ stub them, so the flow runs here without either package. The stub task runs
 from __future__ import annotations
 
 import ast
+import datetime
 import importlib.util
+import inspect
+import json
 import logging
+import math
 import sys
 import types
 from pathlib import Path
@@ -30,6 +34,7 @@ from aa_recipe_manager.generator.echodataflow.plan import (
     UnsupportedRecipeError,
     plan_flow,
 )
+from aa_recipe_manager.generator.echodataflow.sidecars import _yaml_value
 from aa_recipe_manager.model.types import (
     InputDeclaration,
     ParamDeclaration,
@@ -452,9 +457,67 @@ def test_a_missing_optional_output_takes_its_default(stub_prefect, tmp_path):
     assert helpers.RECORDED == [-1]
 
 
-def test_a_date_value_is_passed_as_a_date(stub_prefect, tmp_path):
-    import datetime
+def test_nan_and_infinity_evaluate_in_the_module_and_the_params_file(
+    stub_prefect, tmp_path
+):
+    nan, inf = float("nan"), float("inf")
+    value = {"fill": nan, "limits": [inf, -inf, 1.5], "levels": "${inputs.levels}"}
+    steps = [
+        step("pair", "only_first", params={"x": 4},
+             param_decls={"x": ParamDeclaration(type="int")},
+             out_ports={
+                 "first": INT,
+                 "second": PortDeclaration(type="float", required=False, default=nan),
+             },
+             output_map={"first": "first", "second": "second"}),
+        _record("missing", "${pair.second}", PortDeclaration(type="float")),
+        step("keep", "record", params={"value": value},
+             param_decls={"value": ParamDeclaration(type="dict")},
+             out_ports={"kept": PortDeclaration(type="dict")},
+             output_map={"kept": "__return__"}),
+    ]
+    dag = build(steps, inputs_decl={
+        "gain": InputDeclaration(type="float", default=nan),
+        "levels": InputDeclaration(type="list", default=[1.5, [nan, -inf]]),
+        "ceiling": InputDeclaration(type="float", default=inf),
+    })
+    module_path = _generate(dag, tmp_path / "gen")
 
+    flow = _flow(_load(module_path))
+    defaults = {
+        name: parameter.default
+        for name, parameter in inspect.signature(flow).parameters.items()
+    }
+    assert math.isnan(defaults["gain"]) and defaults["ceiling"] == inf
+    assert defaults["levels"][0] == 1.5 and math.isnan(defaults["levels"][1][0])
+    assert defaults["levels"][1][1] == -inf
+
+    flow(output_dir=str(tmp_path / "out"))
+    missing, kept = helpers.RECORDED
+    assert math.isnan(missing) and math.isnan(kept["fill"])
+    assert kept["limits"] == [inf, -inf, 1.5]
+    assert math.isnan(kept["levels"][1][0])
+
+    slug = module_path.stem.removeprefix("flows_")
+    params = yaml.safe_load((tmp_path / "gen" / f"params.{slug}.yaml").read_text())
+    written = params["flows"][slug]
+    assert isinstance(written["gain"], float) and math.isnan(written["gain"])
+    assert written["ceiling"] == inf
+    nested = written["levels"][1]
+    assert written["levels"][0] == 1.5 and nested[1] == -inf
+    assert isinstance(nested[0], float) and math.isnan(nested[0])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [3, 1.5, "a \"b\"", True, [1, [2.5, "x"]], {"a": [1, {"b": None}], "c": {}},
+     {1: "one", None: 2.0}, datetime.date(2024, 11, 6), [datetime.date(2024, 11, 6)]],
+)
+def test_a_finite_value_is_written_to_the_params_file_as_json(value):
+    assert _yaml_value(value) == json.dumps(value, default=str)
+
+
+def test_a_date_value_is_passed_as_a_date(stub_prefect, tmp_path):
     steps = [
         step("day", "label", params={"text": datetime.date(2024, 11, 6)},
              param_decls={"text": ParamDeclaration(type="str")},
@@ -512,6 +575,85 @@ def test_sidecars_match_the_flow_signature(tmp_path):
     assert set(params["flows"][slug]) <= signature
     assert f'entrypoint="echodataflow/flows/flows_{slug}.py:flow_{slug}"' in registry
     assert not slug.startswith("_")
+
+
+def test_targets_are_the_files_a_generate_writes(tmp_path):
+    recipe = _chain_dag().recipe
+    out = tmp_path / "flow"
+
+    targets = api.generate_targets(recipe, output=out, output_format="echodataflow")
+    module = api.generate(recipe, output=out, output_format="echodataflow")
+
+    assert targets[0] == module == out / "flows_stage9_pipeline.py"
+    assert sorted(targets) == sorted(out.iterdir())
+    assert len(targets) == 6
+
+
+def test_default_targets_go_under_base_dir_or_beside_the_recipe(tmp_path):
+    recipe = _chain_dag().recipe
+    folder = Path("echodataflow_out") / "stage9_pipeline"
+    path = tmp_path / "recipe.yaml"
+    path.write_text(
+        "recipe: {name: stage9_pipeline, version: '1.0', schema_version: '1'}\n"
+        "steps:\n"
+        "  - id: one\n"
+        "    op: custom\n"
+        "    custom_spec:\n"
+        "      description: Seven.\n"
+        "      callable_path: _stage9_helpers.const7\n"
+        "      dependency: {name: pytest, version: '>=7.0', source: pypi}\n",
+        encoding="utf-8",
+    )
+
+    from_object = api.generate_targets(
+        recipe, output_format="echodataflow", base_dir=tmp_path
+    )
+    from_file = api.generate_targets(path, output_format="echodataflow")
+    without_base = api.generate_targets(recipe, output_format="echodataflow")
+
+    assert from_object == from_file
+    assert from_object[0] == tmp_path / folder / "flows_stage9_pipeline.py"
+    assert {p.parent for p in from_object} == {tmp_path / folder}
+    assert without_base[0] == folder / "flows_stage9_pipeline.py"
+
+
+def test_given_inputs_become_the_flow_defaults(stub_prefect, tmp_path):
+    recipe = _chain_dag(n=_int_input(required=True)).recipe
+
+    module_path = api.generate(
+        recipe, output=tmp_path, output_format="echodataflow", inputs={"n": 2}
+    )
+
+    source = module_path.read_text(encoding="utf-8")
+    assert "n: int = 2," in source
+    assert "factor: int = 4," in source
+    params = yaml.safe_load((tmp_path / "params.stage9_pipeline.yaml").read_text())
+    assert params["flows"]["stage9_pipeline"]["n"] == 2
+    _flow(_load(module_path))(output_dir=str(tmp_path / "out"))
+    # make_list(2) -> [10, 20]; inc -> [11, 21]; * 4 -> sum 128
+    assert helpers.RECORDED == [128]
+
+
+def test_without_inputs_a_required_input_stays_required(tmp_path):
+    recipe = _chain_dag(n=_int_input(required=True)).recipe
+
+    api.generate(recipe, output=tmp_path, output_format="echodataflow")
+
+    params = (tmp_path / "params.stage9_pipeline.yaml").read_text()
+    assert "n: null  # required: set before deploying" in params
+
+
+def test_an_existing_sidecar_is_not_replaced(tmp_path):
+    recipe = _chain_dag().recipe
+    (tmp_path / "README.md").write_text("mine", encoding="utf-8")
+
+    with pytest.raises(FileExistsError, match="README.md"):
+        api.generate(recipe, output=tmp_path, output_format="echodataflow")
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["README.md"]
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") == "mine"
+    api.generate(recipe, output=tmp_path, output_format="echodataflow", overwrite=True)
+    assert (tmp_path / "README.md").read_text(encoding="utf-8") != "mine"
 
 
 def _reference_recipe() -> Path:

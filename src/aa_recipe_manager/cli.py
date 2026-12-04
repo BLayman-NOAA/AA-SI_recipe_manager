@@ -24,6 +24,7 @@ from aa_recipe_manager.exceptions import (
     DependencyConflictError,
     DependencyVersionError,
     ImplementationNotFoundError,
+    OutputPathError,
     PipelineExecutionError,
     RecipeParseError,
     RecipeValidationError,
@@ -46,8 +47,14 @@ from aa_recipe_manager.executor.engine.tasks import (
 _REQUESTED_LOG_LEVEL = "INFO"
 
 
-def _spec_dir_option(command):
-    """Add the repeatable --spec-dir option to a command."""
+def _spec_dir_option(*, after_config: bool):
+    """The repeatable --spec-dir option.
+
+    Args:
+        after_config: The command reads the run config, whose spec_dirs are
+            searched first.
+    """
+    order = ", after the run config's spec_dirs" if after_config else ""
     return click.option(
         "--spec-dir",
         "spec_dirs",
@@ -55,11 +62,11 @@ def _spec_dir_option(command):
         metavar="DIR",
         help=(
             "Extra spec library folder searched for ops the recipe uses that "
-            "are not built in (repeatable), after the run config's spec_dirs. "
-            "The contrib sets shipped with the package are always searched, "
-            "and a library never replaces a built in op."
+            f"are not built in (repeatable){order}. The contrib sets shipped "
+            "with the package are always searched, and a library never "
+            "replaces a built in op."
         ),
-    )(command)
+    )
 
 
 def _fail(message: str) -> None:
@@ -245,9 +252,37 @@ def main(log_level: str) -> None:
     "inputs",
     multiple=True,
     metavar="NAME=VALUE",
-    help="Supply a pipeline-level input value for path resolution (repeatable).",
+    help=(
+        "Supply a pipeline-level input value (repeatable), over the run "
+        "config's inputs. The output starts from these values."
+    ),
 )
-@_spec_dir_option
+@click.option(
+    "--config",
+    "config_path",
+    default=None,
+    type=click.Path(exists=True, dir_okay=False),
+    help=(
+        "Run config file whose inputs and spec_dirs apply, found as for run "
+        "when omitted."
+    ),
+)
+@click.option(
+    "--base-dir",
+    default=None,
+    type=click.Path(exists=True, file_okay=False),
+    help=(
+        "Check the recipe's relative paths against PATH instead of the "
+        "working directory, as a run started there would."
+    ),
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="List the files that would be written, marking those that exist.",
+)
+@_spec_dir_option(after_config=True)
 def generate_cmd(
     recipe: str,
     output: str | None,
@@ -258,15 +293,55 @@ def generate_cmd(
     no_tracker: bool,
     cache_aware: bool,
     inputs: tuple[str, ...],
+    config_path: str | None,
+    base_dir: str | None,
+    dry_run: bool,
     spec_dirs: tuple[str, ...],
 ) -> None:
-    """Generate a Jupyter notebook, Python script or echodataflow flow from RECIPE."""
-    parsed_inputs: dict[str, str] = {}
-    for item in inputs:
-        if "=" not in item:
-            _fail(f"--input value must be in NAME=VALUE format, got: {item!r}")
-        name, _, value = item.partition("=")
-        parsed_inputs[name.strip()] = value.strip()
+    """Generate a Jupyter notebook, Python script or echodataflow flow from RECIPE.
+
+    The run config's inputs, with --input values on top, are the values the
+    output starts from, as for run. An --input value is read for the input's
+    declared type, as the run config's YAML would hold it.
+    """
+    from aa_recipe_manager.editing.cli_args import split_assignment, typed_input
+    from aa_recipe_manager.parser.yaml_reader import load_recipe
+
+    try:
+        declared = load_recipe(recipe).inputs
+    except RecipeParseError as exc:
+        _handle_recipe_errors(exc)
+    parsed_inputs: dict[str, Any] = {}
+    try:
+        for item in inputs:
+            name, value = split_assignment(item, "--input value", "NAME=VALUE")
+            kind = declared[name].type if name in declared else None
+            parsed_inputs[name] = typed_input(value, kind)
+    except ValueError as exc:
+        _fail(str(exc))
+    try:
+        run_config = config.load_run_config(config_path, recipe_path=recipe)
+    except (FileNotFoundError, ValueError) as exc:
+        _fail(str(exc))
+    merged_inputs = {**run_config.inputs, **parsed_inputs}
+
+    try:
+        targets = api.generate_targets(
+            recipe, output=output, output_format=output_format, base_dir=base_dir
+        )
+    except OutputPathError as exc:
+        _fail(str(exc))
+    except Exception as exc:
+        _handle_recipe_errors(exc)
+    existing = [target for target in targets if target.exists()]
+    if dry_run:
+        click.echo("Would write:")
+        for target in targets:
+            click.echo(f"  {target}" + ("  (exists)" if target in existing else ""))
+        return
+    if existing and not overwrite:
+        listed = ", ".join(str(target) for target in existing)
+        _fail(f"Output already exists: {listed}. Pass --overwrite to replace it.")
 
     try:
         out = api.generate(
@@ -278,8 +353,9 @@ def generate_cmd(
             include_tracker=not no_tracker,
             implementation_override=implementation,
             cache_aware=cache_aware,
-            inputs=parsed_inputs or None,
-            spec_dirs=spec_dirs,
+            inputs=merged_inputs or None,
+            spec_dirs=[*run_config.spec_dirs, *spec_dirs],
+            base_dir=base_dir,
         )
         click.echo(f"Generated: {out}")
     except Exception as exc:
@@ -309,7 +385,7 @@ def generate_cmd(
     type=click.Path(exists=True, dir_okay=False),
     help="Run config file whose inputs apply, found as for run when omitted.",
 )
-@_spec_dir_option
+@_spec_dir_option(after_config=True)
 def dry_run_cmd(
     recipe: str,
     visualize: bool,
@@ -364,7 +440,7 @@ def dry_run_cmd(
     help="Output format.",
 )
 @click.option("--output", "-o", default=None, help="Write output to a file instead of stdout.")
-@_spec_dir_option
+@_spec_dir_option(after_config=False)
 def deps_cmd(
     recipe: str, deps_format: str, output: str | None, spec_dirs: tuple[str, ...]
 ) -> None:
@@ -410,10 +486,11 @@ def _echo_columns(rows: list[tuple[str, ...]]) -> None:
 @click.option(
     "--json", "as_json", is_flag=True, default=False, help="Print the graph as JSON."
 )
-def graph_cmd(recipe: str, as_json: bool) -> None:
+@_spec_dir_option(after_config=False)
+def graph_cmd(recipe: str, as_json: bool, spec_dirs: tuple[str, ...]) -> None:
     """Show the flow diagram graph of RECIPE: each step's op and include."""
     try:
-        graph = api.recipe_graph(recipe)
+        graph = api.recipe_graph(recipe, spec_dirs=spec_dirs)
     except Exception as exc:
         _handle_recipe_errors(exc)
     if as_json:
@@ -1113,6 +1190,18 @@ class _CLIProgress:
     ),
 )
 @click.option(
+    "--span-index/--no-span-index",
+    "use_span_index",
+    default=True,
+    show_default=True,
+    help=(
+        "Use the recorded first and last time of each saved per-item dataset "
+        "to skip a mapped time window step, without reading its input, for "
+        "items the window misses. Saves are recorded either way. No hash "
+        "changes either way."
+    ),
+)
+@click.option(
     "--to",
     "targets",
     multiple=True,
@@ -1163,7 +1252,7 @@ class _CLIProgress:
         "running steps finish, nothing new starts, and the exit code is 2."
     ),
 )
-@_spec_dir_option
+@_spec_dir_option(after_config=True)
 def run_cmd(
     recipe: str,
     executor: str,
@@ -1187,6 +1276,7 @@ def run_cmd(
     checkpoint_format: str | None,
     survey_cache_dir: str | None,
     cache_write_tier: str,
+    use_span_index: bool,
     targets: tuple[str, ...],
     only: bool,
     force_steps: tuple[str, ...],
@@ -1292,6 +1382,7 @@ def run_cmd(
                 checkpoint_format=checkpoint_format,
                 survey_cache_dir=survey_cache_dir,
                 cache_write_tier=cache_write_tier,
+                use_span_index=use_span_index,
                 save_provenance=save_provenance,
                 progress=_CLIProgress(err=to_stderr),
                 keep_temp=keep_temp,
@@ -1693,7 +1784,7 @@ def clean_cmd(
     default=False,
     help="Emit the preview as JSON instead of text.",
 )
-@_spec_dir_option
+@_spec_dir_option(after_config=True)
 def preview_cmd(
     recipe: str,
     targets: tuple[str, ...],
@@ -2200,6 +2291,7 @@ def edit_cmd(
         _fail(str(exc))
     except RecipeParseError as exc:
         _handle_recipe_errors(exc)
+    workspace.spec_dirs = list(run_config.spec_dirs)
 
     disk: dict[str, Any] = {"reloaded": [], "conflicts": []}
     if continuing:
@@ -2409,7 +2501,8 @@ def config_group() -> None:
     default=False,
     help="Replace an existing <stem>.config.yaml.",
 )
-def config_init_cmd(recipe: str, overwrite: bool) -> None:
+@_spec_dir_option(after_config=False)
+def config_init_cmd(recipe: str, overwrite: bool, spec_dirs: tuple[str, ...]) -> None:
     """Write RECIPE's own <stem>.config.yaml beside it, from the template.
 
     Every run setting is listed as null with a comment, and each input the
@@ -2420,7 +2513,9 @@ def config_init_cmd(recipe: str, overwrite: bool) -> None:
     from aa_recipe_manager.parser.yaml_reader import load_recipe
 
     try:
-        target = run_config.create(load_recipe(recipe), recipe, overwrite=overwrite)
+        target = run_config.create(
+            load_recipe(recipe), recipe, overwrite=overwrite, spec_dirs=spec_dirs
+        )
     except TargetExists as exc:
         _fail(f"{exc} Pass --overwrite to replace it.")
     except RecipeParseError as exc:
@@ -2710,6 +2805,7 @@ def explain_cache_cmd(
     type=int,
     help="Largest artifact printed, with --read.",
 )
+@_spec_dir_option(after_config=True)
 def artifacts_cmd(
     recipe: str,
     step_id: str,
@@ -2721,6 +2817,7 @@ def artifacts_cmd(
     as_json: bool,
     read_output: str | None,
     max_bytes: int,
+    spec_dirs: tuple[str, ...],
 ) -> None:
     """List where STEP_ID's checkpointed outputs are, without running RECIPE.
 
@@ -2749,6 +2846,7 @@ def artifacts_cmd(
     )
     survey_cache_dir = survey_cache_dir or run_config.survey_cache_dir
     merged_inputs = {**run_config.inputs, **parsed_inputs}
+    merged_spec_dirs = [*run_config.spec_dirs, *spec_dirs]
 
     if read_output is not None:
         try:
@@ -2762,6 +2860,7 @@ def artifacts_cmd(
                 storage_options=run_config.storage_options,
                 base_dir=base_dir,
                 max_bytes=max_bytes,
+                spec_dirs=merged_spec_dirs,
             )
         except (ArtifactNotFound, ValueError) as exc:
             _fail(str(exc))
@@ -2783,6 +2882,7 @@ def artifacts_cmd(
             survey_cache_dir=survey_cache_dir,
             storage_options=run_config.storage_options,
             base_dir=base_dir,
+            spec_dirs=merged_spec_dirs,
         )
     except Exception as exc:
         _handle_recipe_errors(exc)

@@ -191,7 +191,7 @@
     from aa_si_calibration.calibration import standardize_calibration_files
 
     # Inputs
-    override_channels = None  # TODO: set this value  # dict
+    override_channels = None  # optional  # dict
 
     # initial_setup: Validate the raw files in the input folder, create the
     # calibration output directory if needed, and return the raw file paths and
@@ -241,4 +241,5 @@
     channel_count = _result['channel_count']
     skipped = _result['skipped']
     single_channel_data = _result['single_channel_data']
+    warnings = _result['warnings']
     ```

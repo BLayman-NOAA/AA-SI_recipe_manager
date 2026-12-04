@@ -522,6 +522,29 @@ describe('DiagramView', () => {
     expect(clicked).toEqual(['seed']);
   });
 
+  it('hides the minimap until its button beside fit shows it', async () => {
+    render(
+      <ViewStoreContext.Provider value={createViewStore()}>
+        <DiagramView graph={withSubGraph} scope="with_sub" />
+      </ViewStoreContext.Provider>,
+    );
+    await laidOut();
+    expect(document.querySelector('.react-flow__minimap')).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Minimap' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('title', 'Show the minimap');
+    expect(toggle.closest('.react-flow__controls')).toContainElement(
+      document.querySelector<HTMLElement>('.react-flow__controls-fitview'),
+    );
+    fireEvent.click(toggle);
+    expect(document.querySelector('.react-flow__minimap')).not.toBeNull();
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('title', 'Hide the minimap');
+    fireEvent.click(toggle);
+    expect(document.querySelector('.react-flow__minimap')).toBeNull();
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
   describe('the eye icon', () => {
     /** with_sub with `total` writing a Dataset, so it is a step the echogram pane may draw. */
     function datasetGraph() {
@@ -898,7 +921,7 @@ describe('the run config box', () => {
     const base = makeSession();
     const field = { ...base.inputs.declared[0], source, value };
     return makeSession({
-      inputs: { declared: [field], values: { n: value } },
+      inputs: { declared: [field], values: { n: value }, unsaved: [], kept: [] },
       run_config: runConfigBlock({
         contents: { inputs: { n: 5, stray: 'x' }, settings: { user_cache_dir: './u', temp_dir: null } },
         unused_inputs: ['stray'],

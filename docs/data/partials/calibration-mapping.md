@@ -253,8 +253,8 @@
     from aa_si_calibration.calibration import build_calibration_mapping
 
     # Inputs
-    override_channels = None  # TODO: set this value  # dict
-    calibration_choices = None  # TODO: set this value  # dict
+    override_channels = None  # optional  # dict
+    calibration_choices = None  # optional  # dict
 
     # initial_setup: Validate the raw files in the input folder, create the
     # calibration output directory if needed, and return the raw file paths and
@@ -304,6 +304,7 @@
     channel_count = _result['channel_count']
     skipped = _result['skipped']
     standardize_cal_single_channel_data = _result['single_channel_data']
+    standardize_cal_warnings = _result['warnings']
 
     # build_cal_mapping: Match each raw channel to its calibration data and save
     # the mapping files under mapping_files/.
@@ -326,4 +327,5 @@
     provenance_path = _result['provenance_path']
     conflicts = _result['conflicts']
     build_cal_mapping_single_channel_data = _result['single_channel_data']
+    build_cal_mapping_warnings = _result['warnings']
     ```

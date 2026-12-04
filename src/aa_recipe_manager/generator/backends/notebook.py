@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ from aa_recipe_manager.executor.checkpoint import (
     DEFAULT_OUTPUT_ROOT,
     OTHER_DATA_DIR,
 )
+from aa_recipe_manager.generator.echodataflow.plan import iter_step_refs
 from aa_recipe_manager.parallel import (
     MappedChain,
     expand_sweep,
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
 
 _INPUT_REF = re.compile(r"\$\{inputs\.(\w+)\}")
 _STEP_REF = re.compile(r"\$\{(\w+)\.(\w+)\}")
+_DATETIME_CALL = re.compile(r"\bdatetime\.(?:date|datetime|time|timedelta)\(")
 
 
 def _md_cell(source: str) -> nbformat.NotebookNode:
@@ -44,6 +47,28 @@ def _code_cell(source: str) -> nbformat.NotebookNode:
 # ---------------------------------------------------------------------------
 # Input value rendering
 # ---------------------------------------------------------------------------
+
+def _literal(value: Any) -> str:
+    """A value as Python source that evaluates to it.
+
+    As ``repr``, except that NaN and infinity, at any depth of lists, tuples
+    and dicts, are written as ``float('nan')``, ``float('inf')`` and
+    ``float('-inf')``: their ``repr`` is a bare name.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"float({str(float(value))!r})"
+    if type(value) is list:
+        return "[" + ", ".join(_literal(item) for item in value) + "]"
+    if type(value) is tuple:
+        items = ", ".join(_literal(item) for item in value)
+        return f"({items},)" if len(value) == 1 else f"({items})"
+    if type(value) is dict:
+        items = ", ".join(
+            f"{_literal(key)}: {_literal(item)}" for key, item in value.items()
+        )
+        return "{" + items + "}"
+    return repr(value)
+
 
 def _render_input_value(raw: Any, var_name_map: dict[tuple[str, str], str]) -> str:
     """Render a step input value as a Python expression string.
@@ -62,7 +87,7 @@ def _render_input_value(raw: Any, var_name_map: dict[tuple[str, str], str]) -> s
 
 def _render_single_ref(raw: Any, var_name_map: dict[tuple[str, str], str]) -> str:
     if not isinstance(raw, str):
-        return repr(raw)
+        return _literal(raw)
     if raw.strip() == "${_item}":
         return "_item"
     m_input = _INPUT_REF.fullmatch(raw)
@@ -78,7 +103,7 @@ def _render_single_ref(raw: Any, var_name_map: dict[tuple[str, str], str]) -> st
 def _render_param_value(raw: Any, var_name_map: dict[tuple[str, str], str]) -> str:
     """Render a param value, resolving ${inputs.x} and ${step.output} refs."""
     if not isinstance(raw, str):
-        return repr(raw)
+        return _literal(raw)
     if raw.strip() == "${_item}":
         return "_item"
     # Full-match ${inputs.x}
@@ -252,17 +277,30 @@ def _build_tracker_init_cell(dag: PipelineDAG) -> nbformat.NotebookNode:
 def _build_inputs_cell(
     dag: PipelineDAG,
     cache_aware: bool = False,
+    given: dict[str, Any] | None = None,
 ) -> nbformat.NotebookNode:
+    """The inputs cell: each input's given value, else its default.
+
+    An input with neither is None, marked TODO when a run must be given it
+    and optional when not.
+    """
+    from aa_recipe_manager.generator.core import input_values
+    from aa_recipe_manager.validation import required_inputs
+
     recipe = dag.recipe
     if not recipe.inputs and not cache_aware:
         return _code_cell("# No pipeline inputs declared.")
+    values = input_values(recipe, given)
+    required = set(required_inputs(dag))
     lines: list[str] = []
     for name, decl in recipe.inputs.items():
         comment = f"  # {decl.type}" if decl.type else ""
-        if decl.default is not None:
-            lines.append(f"{name} = {repr(decl.default)}{comment}")
-        else:
+        if values[name] is not None:
+            lines.append(f"{name} = {_literal(values[name])}{comment}")
+        elif name in required:
             lines.append(f"{name} = None  # TODO: set this value{comment}")
+        else:
+            lines.append(f"{name} = None  # optional{comment}")
     if cache_aware:
         lines.append(
             f'_recipe_manager_cache_dir = {DEFAULT_OUTPUT_ROOT!r}  # Generated step output cache'
@@ -380,7 +418,7 @@ def _wrap_tracker_step(
             (
                 f"with tracker.step({repr(step_id)}, "
                 f"op={repr(node.spec.op)}, "
-                f"params={repr(scalar_params)}):"
+                f"params={_literal(scalar_params)}):"
             )
         ]
     return [*lines, *_indent_lines(body_lines or ["pass"])]
@@ -627,7 +665,7 @@ def _build_cache_aware_step_lines(
         "            _cache_meta = _json.load(_f)",
         "    except Exception:",
         "        _cache_meta = {}",
-        f"_signature_payload = {repr(static_signature)}",
+        f"_signature_payload = {_literal(static_signature)}",
         f"_signature_payload['inputs'] = {{{input_signature_items}}}",
         (
             f"_signature_payload['dependencies'] = "
@@ -776,7 +814,9 @@ def _mapped_chain_code_lines(
     callable_aliases: dict[str, str],
 ) -> list[str]:
     """Render a mapped/swept chain as a ``for`` loop that accumulates outputs."""
-    code = mapped_chain_code(chain, members, var_name_map, callable_aliases)
+    code = mapped_chain_code(
+        chain, members, var_name_map, callable_aliases, guard_none=True
+    )
     lines = [line for mid in code.accumulators for line in code.accumulators[mid]]
     lines.extend(code.header)
     body = [line for mid in code.bodies for line in code.bodies[mid]]
@@ -784,18 +824,53 @@ def _mapped_chain_code_lines(
     return lines
 
 
+def _skip_on_none(
+    member: DAGNode,
+    earlier: list[DAGNode],
+    local_map: dict[tuple[str, str], str],
+    body: list[str],
+) -> list[str]:
+    """A member's loop body, skipped when an input from the chain is None.
+
+    As in the executor: the member is not called for that item and its
+    outputs are None. A member that reads no earlier member is returned as
+    it is.
+    """
+    inside = {node.step.id for node in earlier}
+    guard: list[str] = []
+    for ref in iter_step_refs(list(member.step.inputs.values())):
+        var = local_map.get(ref)
+        if ref[0] in inside and var is not None and var not in guard:
+            guard.append(var)
+    if not guard:
+        return body
+    outputs = [local_map[(member.step.id, out)] for out in member.spec.outputs]
+    if member.spec.sink or not outputs:
+        skipped = ["pass"]
+    else:
+        skipped = [f"{var} = None" for var in outputs]
+    return [
+        "if " + " or ".join(f"{var} is None" for var in guard) + ":",
+        *_indent_lines(skipped),
+        "else:",
+        *_indent_lines(body),
+    ]
+
+
 def mapped_chain_code(
     chain: MappedChain,
     members: list[DAGNode],
     var_name_map: dict[tuple[str, str], str],
     callable_aliases: dict[str, str],
+    guard_none: bool = False,
 ) -> ChainCode:
     """The pieces of a mapped/swept chain's ``for`` loop.
 
     Each member output gets a list accumulator (the name a downstream
     ``collect`` step reads); inside the loop, references to a chain member
     resolve to that iteration's local value, and ``${_item}`` becomes the loop
-    variable. Swept params render as ``_sweep['<param>']``.
+    variable. Swept params render as ``_sweep['<param>']``. With
+    ``guard_none`` a member is skipped where an input from the chain is None.
     """
     accumulators: dict[str, list[str]] = {}
     accum: dict[tuple[str, str], str] = {}
@@ -828,11 +903,11 @@ def mapped_chain_code(
         indent = "    "
     if swept_member is not None and swept_member.sweep_declaration is not None:
         combos = expand_sweep(swept_member.sweep_declaration)
-        header_lines.append(f"{indent}for _sweep in {combos!r}:")
+        header_lines.append(f"{indent}for _sweep in {_literal(combos)}:")
         indent += "    "
 
     bodies: dict[str, list[str]] = {}
-    for member in members:
+    for index, member in enumerate(members):
         mid = member.step.id
         extra: list[tuple[str, str]] | None = None
         if member.is_swept and member.sweep_declaration is not None:
@@ -844,11 +919,83 @@ def mapped_chain_code(
         body = _build_step_body_lines(
             mid, member, local_map, callable_aliases, extra_kwargs=extra
         )
+        if guard_none:
+            body = _skip_on_none(member, members[:index], local_map, body)
         for out in member.spec.outputs:
             body.append(f"{accum[(mid, out)]}.append({local_map[(mid, out)]})")
         bodies[mid] = body
 
     return ChainCode(accumulators, header_lines, indent, bodies)
+
+
+def mapped_member_code(
+    chain: MappedChain,
+    members: list[DAGNode],
+    index: int,
+    var_name_map: dict[tuple[str, str], str],
+    callable_aliases: dict[str, str],
+) -> list[str]:
+    """One member of a ``map_over`` chain as its own loop over the items.
+
+    The member's outputs are collected in lists, one entry per item, and an
+    earlier member's output is read from its list at the same index. Where
+    that output is None the member is skipped and its own outputs are None.
+
+    Args:
+        chain: A chain with a ``map_over`` source and no sweep.
+        members: The chain's nodes, in order.
+        index: The member to render.
+        var_name_map: Variable names of step outputs.
+        callable_aliases: Names the op callables are imported as.
+
+    Returns:
+        The cell's lines.
+    """
+    member = members[index]
+    mid = member.step.id
+    local_map = dict(var_name_map)
+    for earlier in members[:index]:
+        for out in earlier.spec.outputs:
+            key = (earlier.step.id, out)
+            local_map[key] = f"{var_name_map.get(key, f'{key[0]}_{key[1]}')}[_i]"
+    lines: list[str] = []
+    appends: list[str] = []
+    for out in member.spec.outputs:
+        name = var_name_map.get((mid, out), f"{mid}_{out}")
+        local_map[(mid, out)] = f"_iter_{name}"
+        lines.append(f"{name} = []")
+        appends.append(f"{name}.append(_iter_{name})")
+    body = _build_step_body_lines(mid, member, local_map, callable_aliases)
+    body = _skip_on_none(member, members[:index], local_map, body) + appends
+    parsed = parse_ref(chain.source_ref) if chain.source_ref else None
+    source = (
+        var_name_map.get(parsed, f"{parsed[0]}_{parsed[1]}") if parsed else "None"
+    )
+    if any("[_i]" in line for line in body):
+        lines.append(f"for _i, _item in enumerate({source}):")
+    else:
+        lines.append(f"for _item in {source}:")
+    lines.extend(_indent_lines(body, prefix="    "))
+    return lines
+
+
+def _build_mapped_member_cells(
+    chain: MappedChain,
+    step_id: str,
+    dag: PipelineDAG,
+    var_name_map: dict[tuple[str, str], str],
+    callable_aliases: dict[str, str],
+    sources_by_step: dict[str, str],
+) -> list[nbformat.NotebookNode]:
+    """Markdown and a loop code cell for one member of a ``map_over`` chain."""
+    members = [dag.nodes[mid] for mid in chain.member_ids]
+    index = chain.member_ids.index(step_id)
+    md = _build_step_markdown_source(
+        step_id, members[index], source=sources_by_step.get(step_id)
+    )
+    md += "\n\n*Runs once per `map_over` item, in a loop over them.*"
+    code = mapped_member_code(chain, members, index, var_name_map, callable_aliases)
+    return [_md_cell(md), _code_cell("\n".join(code))]
 
 
 def _build_mapped_chain_cells(
@@ -1028,9 +1175,15 @@ class NotebookBackend:
         output_path: Path,
         options: dict[str, Any] | None = None,
     ) -> Path:
-        """Write a .ipynb file to output_path and return the path."""
+        """Write a .ipynb file to output_path and return the path.
+
+        Cell ids are numbered rather than random, so the same recipe and
+        options write the same file.
+        """
         nb = nbformat.v4.new_notebook()
         nb.cells = _build_notebook_cells(dag, resolved_deps, options)
+        for index, cell in enumerate(nb.cells):
+            cell["id"] = f"cell-{index}"
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as fh:
             nbformat.write(nb, fh)
@@ -1049,17 +1202,23 @@ def _build_notebook_cells(
     cache_aware: bool = opts.get("cache_aware", False)
     provenance_output_dir: str = opts.get("provenance_output_dir", "outputs/provenance")
 
+    dag = _refer_to_inputs(dag)
     var_name_map = _build_variable_name_map_from_dag(dag)
     callable_aliases = _build_callable_aliases(dag)
     step_order = _build_notebook_step_order(dag)
     include_starts, include_ends, sources_by_step = _build_include_render_maps(
         dag, step_order
     )
-    # Mapped / swept steps render as a single fan-out loop cell at the chain's
-    # first member; later members are covered there and skipped.
+    # A map_over chain renders a cell per member, each its own loop over the
+    # items. A chain with a sweep renders as one loop cell at its first
+    # member; later members are covered there and skipped.
     chains = group_mapped_chains(dag)
-    chain_by_first = {c.member_ids[0]: c for c in chains}
-    chain_followers = {mid for c in chains for mid in c.member_ids[1:]}
+    swept = [c for c in chains if any(dag.nodes[m].is_swept for m in c.member_ids)]
+    chain_of_member = {
+        mid: c for c in chains if c not in swept for mid in c.member_ids
+    }
+    chain_by_first = {c.member_ids[0]: c for c in swept}
+    chain_followers = {mid for c in swept for mid in c.member_ids[1:]}
     cells: list[nbformat.NotebookNode] = []
 
     cells.append(_build_title_cell(dag))
@@ -1068,17 +1227,18 @@ def _build_notebook_cells(
     if deps_cell is not None:
         cells.append(deps_cell)
 
-    cells.append(
-        _build_imports_cell(
-            dag,
-            callable_aliases,
-            include_provenance=include_provenance,
-            include_tracker=include_tracker,
-        )
+    imports_cell = _build_imports_cell(
+        dag,
+        callable_aliases,
+        include_provenance=include_provenance,
+        include_tracker=include_tracker,
     )
+    cells.append(imports_cell)
     if include_tracker:
         cells.append(_build_tracker_init_cell(dag))
-    cells.append(_build_inputs_cell(dag, cache_aware=cache_aware))
+    cells.append(
+        _build_inputs_cell(dag, cache_aware=cache_aware, given=opts.get("input_values"))
+    )
 
     for step_id in step_order:
         for source, step_ids in include_starts.get(step_id, []):
@@ -1088,7 +1248,18 @@ def _build_notebook_cells(
             for source in reversed(include_ends.get(step_id, [])):
                 cells.append(_build_include_footer_cell(source))
             continue
-        if step_id in chain_by_first:
+        if step_id in chain_of_member:
+            cells.extend(
+                _build_mapped_member_cells(
+                    chain_of_member[step_id],
+                    step_id,
+                    dag,
+                    var_name_map,
+                    callable_aliases,
+                    sources_by_step,
+                )
+            )
+        elif step_id in chain_by_first:
             cells.extend(
                 _build_mapped_chain_cells(
                     chain_by_first[step_id],
@@ -1117,7 +1288,65 @@ def _build_notebook_cells(
         cells.append(_build_save_recipe_cell(save_recipe_output))
     if include_provenance:
         cells.append(_build_provenance_cell(dag, provenance_output_dir))
+    code = (cell.source for cell in cells if cell.cell_type == "code")
+    if any(_DATETIME_CALL.search(source) for source in code):
+        imports_cell.source = "import datetime\n" + imports_cell.source
     return cells
+
+
+class _InputName(str):
+    """An input's name inside a param list, written as the input's variable."""
+
+    def __repr__(self) -> str:
+        return str(self)
+
+
+def _refer_to_inputs(dag: PipelineDAG) -> PipelineDAG:
+    """A copy of the DAG whose params naming recipe inputs keep the names.
+
+    A param written as ``${inputs.x}``, or a text holding such references,
+    then renders as the input's variable (or an f-string), as does a list
+    item or dict value, at any depth, that is a whole reference; so editing
+    the inputs cell takes effect. A text an f-string cannot hold as written
+    (quotes, braces, backslashes, line breaks) keeps its resolved value, as
+    does a list item or dict value with a reference inside other text.
+    """
+    declared = set(dag.recipe.inputs)
+    nodes = {}
+    for step_id, node in dag.nodes.items():
+        params = dict(node.resolved_params)
+        for name, raw in node.step.params.items():
+            if isinstance(raw, (list, dict)):
+                params[name] = _list_with_input_names(raw, params[name], declared)
+                continue
+            refs = _INPUT_REF.findall(raw) if isinstance(raw, str) else []
+            rest = _INPUT_REF.sub("", raw) if refs else ""
+            if refs and set(refs) <= declared and not set(rest) & set("\"{}\\\n"):
+                params[name] = raw
+        nodes[step_id] = node.model_copy(update={"resolved_params": params})
+    return dag.model_copy(update={"nodes": nodes})
+
+
+def _list_with_input_names(raw: Any, resolved: Any, declared: set[str]) -> Any:
+    """``resolved`` with each whole input reference in a list or dict named."""
+    if isinstance(raw, list) and isinstance(resolved, list):
+        if len(raw) == len(resolved):
+            return [
+                _list_with_input_names(item, value, declared)
+                for item, value in zip(raw, resolved)
+            ]
+        return resolved
+    if isinstance(raw, dict) and isinstance(resolved, dict):
+        if list(raw) == list(resolved):
+            return {
+                key: _list_with_input_names(raw[key], value, declared)
+                for key, value in resolved.items()
+            }
+        return resolved
+    match = _INPUT_REF.fullmatch(raw) if isinstance(raw, str) else None
+    if match and match.group(1) in declared:
+        return _InputName(match.group(1))
+    return resolved
 
 
 def _build_variable_name_map_from_dag(

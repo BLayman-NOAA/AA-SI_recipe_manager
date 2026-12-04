@@ -11,6 +11,9 @@
   --rc-muted: #9196aa;
   --rc-faint: #626678;
   --rc-line: #3a3d4c;
+  --rc-button: #3c404f;
+  --rc-button-hover: #464b5c;
+  --rc-button-line: #5c6175;
   --rc-accent: #7986cb;
   --rc-accent-fg: #ffffff;
   --rc-input: #81c784;
@@ -56,6 +59,9 @@
   --rc-muted: #6b6b76;
   --rc-faint: #a3a3ad;
   --rc-line: #dcdce3;
+  --rc-button: #f0f0f4;
+  --rc-button-hover: #e4e4ea;
+  --rc-button-line: #b4b4c0;
   --rc-accent: #4051b5;
   --rc-accent-fg: #ffffff;
   --rc-input: #2e7d32;
@@ -340,17 +346,21 @@
 
 .rc-button {
   padding: 3px 10px;
-  border: 1px solid var(--rc-line);
+  border: 1px solid var(--rc-button-line);
   border-radius: 4px;
-  background: var(--rc-raised);
+  background: var(--rc-button);
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .rc-button:hover:not(:disabled) {
   border-color: var(--rc-accent);
+  background: var(--rc-button-hover);
 }
 
 .rc-button:disabled {
+  border-color: var(--rc-line);
+  background: none;
   color: var(--rc-faint);
   cursor: default;
 }
@@ -361,8 +371,16 @@
   color: var(--rc-accent-fg);
 }
 
+.rc-button.rc-primary:hover:not(:disabled) {
+  background: var(--rc-accent);
+  filter: brightness(1.1);
+}
+
 .rc-button.rc-primary:disabled {
-  opacity: 0.5;
+  border-color: var(--rc-accent);
+  background: var(--rc-accent);
+  color: var(--rc-accent-fg);
+  opacity: 0.4;
 }
 
 .rc-button.rc-small {
@@ -437,6 +455,11 @@ textarea.rc-input {
   gap: 6px;
   align-items: center;
   margin-bottom: 8px;
+}
+
+/* A form's Apply or Save row, below its fields. */
+.rc-pane-toolbar.rc-form-actions {
+  margin-top: 12px;
 }
 
 .rc-pane h3 {
@@ -542,6 +565,13 @@ textarea.rc-input {
 
 .rc-badge.rc-badge-warning {
   border-color: var(--rc-warning);
+  color: var(--rc-warning);
+}
+
+/* A change typed but not applied or saved yet. */
+.rc-badge.rc-badge-pending {
+  border-color: var(--rc-warning);
+  background: color-mix(in srgb, var(--rc-warning) 14%, transparent);
   color: var(--rc-warning);
 }
 
@@ -663,13 +693,37 @@ textarea.rc-input {
 .rc-dialog-head {
   display: flex;
   align-items: center;
-  padding: 8px 12px;
+  padding: 10px 12px 10px 20px;
   border-bottom: 1px solid var(--rc-line);
   font-weight: 600;
 }
 
+.rc-dialog-close {
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--rc-muted);
+  cursor: pointer;
+}
+
+.rc-dialog-close:hover {
+  background: var(--rc-line);
+  color: var(--rc-fg);
+}
+
+.rc-dialog-close svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+/* Long paths have nowhere to break, so they wrap anywhere rather than push
+   the dialog's content past its padding. */
 .rc-dialog-body {
-  padding: 12px;
+  padding: 16px 20px 20px;
+  overflow-wrap: anywhere;
 }
 
 /* Dockview, themed from the client variables */

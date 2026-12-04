@@ -21,6 +21,7 @@ from aa_recipe_manager.exceptions import (
     DependencyConflictError,
     DependencyVersionError,
     ImplementationNotFoundError,
+    OutputPathError,
     RecipeParseError,
     RecipeValidationError,
     SpecNotFoundError,
@@ -176,6 +177,7 @@ def generate(
     cache_aware: bool = False,
     inputs: dict[str, Any] | None = None,
     spec_dirs: Sequence[str | Path] = (),
+    base_dir: str | Path | None = None,
 ) -> Path:
     """Generate a Jupyter notebook, Python script or echodataflow flow from a recipe.
 
@@ -185,15 +187,18 @@ def generate(
         Recipe file path or pre-loaded Recipe object.
     output:
         Output path. Defaults to <recipe_name>.ipynb next to the recipe file
-        (or in the current directory when a Recipe object is passed). For
-        ``"echodataflow"`` it is a folder, defaulting to
-        ``echodataflow_out/<flow key>`` next to the recipe.
+        (or under ``base_dir``, else the current directory, when a Recipe
+        object is passed). For ``"echodataflow"`` it is a folder, defaulting
+        to ``echodataflow_out/<flow key>`` in the same place. See
+        :func:`generate_targets`.
     output_format:
         "notebook" (default), "script", or "echodataflow". The last writes a
         Prefect flow module for echodataflow with its registry entry, YAML
         config fragments and requirements, and returns the module's path.
     overwrite:
-        Overwrite the output file if it already exists.
+        Overwrite the output files if they already exist. Without it, any
+        file the call would write that exists raises ``FileExistsError``
+        before anything is written.
     include_provenance:
         Include a provenance cell in the generated output.
     include_tracker:
@@ -204,13 +209,24 @@ def generate(
     cache_aware:
         Emit cache-aware step cells that check for existing outputs.
     inputs:
-        Optional pipeline-level input values used to resolve path references
-        during DAG construction. Does not affect the generated inputs cell;
-        the recipe's declared defaults are always used there.
+        Pipeline-level input values. They build the DAG, so params and
+        relative paths are checked with them, and they are the values the
+        output starts from: the notebook or script inputs cell holds each
+        given value, else the declared default (a TODO when neither exists),
+        and step params that refer to an input use its variable, so editing
+        the inputs cell takes effect. For echodataflow they become the flow
+        parameters' defaults and the values in ``params.<flow>.yaml``; a
+        required input given a value becomes a parameter with that default.
     spec_dirs:
         Extra spec library folders, as for :func:`execute`.
+    base_dir:
+        Directory that relative local paths in the recipe are checked under
+        (default: the working directory), and where a Recipe object's
+        default output goes.
 
-    Returns the path to the written output file.
+    Returns the path to the written output file. Raises
+    :class:`OutputPathError` for an output path of the wrong kind, as
+    :func:`generate_targets` describes.
     """
     from aa_recipe_manager.generator.core import CodeGenerator
     from aa_recipe_manager.registry.loader import load_registry, recipe_ops
@@ -221,39 +237,20 @@ def generate(
         input_values=inputs,
         implementation_override=implementation_override,
         check_versions=False,
+        base_dir=base_dir,
         spec_dirs=spec_dirs,
     )
 
-    if output_format == "echodataflow":
-        from aa_recipe_manager.generator.echodataflow.sidecars import (
-            flow_slug,
-            module_name,
+    name = dag.recipe.name
+    output = _generate_output(name, recipe_path, output, output_format, base_dir)
+    files = _output_files(name, output, output_format)
+    _check_output_path(output, files, output_format)
+    existing = [file for file in files if file.exists()]
+    if existing and not overwrite:
+        listed = ", ".join(str(target) for target in existing)
+        raise FileExistsError(
+            f"Output already exists: {listed}. Pass overwrite=True to overwrite."
         )
-
-        slug = flow_slug(dag.recipe.name)
-        if output is None:
-            base = recipe_path.parent if recipe_path is not None else Path(".")
-            output = base / "echodataflow_out" / slug
-        output = Path(output)
-        if (output / module_name(slug)).exists() and not overwrite:
-            raise FileExistsError(
-                f"Output already exists: {output / module_name(slug)}. Pass "
-                "overwrite=True to overwrite."
-            )
-    else:
-        if output is None:
-            recipe_name = dag.recipe.name
-            ext = ".py" if output_format == "script" else ".ipynb"
-            if recipe_path is not None:
-                output = recipe_path.with_name(f"{recipe_name}{ext}")
-            else:
-                output = Path(f"{recipe_name}{ext}")
-
-        output = Path(output)
-        if output.exists() and not overwrite:
-            raise FileExistsError(
-                f"Output file already exists: {output}. Pass overwrite=True to overwrite."
-            )
 
     options: dict[str, Any] = {
         "include_provenance": include_provenance,
@@ -264,10 +261,164 @@ def generate(
         options["recipe_path"] = str(recipe_path)
     if implementation_override is not None:
         options["implementation_override"] = implementation_override
+    if inputs:
+        options["input_values"] = dict(inputs)
 
     registry = load_registry(recipe_ops(dag.recipe), spec_dirs)
     gen = CodeGenerator(registry)
     return gen.generate(dag, output, backend=output_format, options=options)
+
+
+#: The formats :func:`generate` writes, with the suffix of each one's file. An
+#: echodataflow flow is a folder, so it has none.
+GENERATE_FORMATS: dict[str, str | None] = {
+    "notebook": ".ipynb",
+    "script": ".py",
+    "echodataflow": None,
+}
+
+
+def generate_output(
+    recipe: str | Path | Recipe,
+    *,
+    output: str | Path | None = None,
+    output_format: str = "notebook",
+    base_dir: str | Path | None = None,
+) -> Path:
+    """The path a :func:`generate` call with these arguments writes to.
+
+    The notebook or script, or the folder for echodataflow. Nothing is
+    written and no DAG is built; only the recipe's name is read.
+
+    Args:
+        recipe: Recipe file path or pre-loaded Recipe object.
+        output: The output path, as for :func:`generate`.
+        output_format: One of :data:`GENERATE_FORMATS`.
+        base_dir: As for :func:`generate`; where a Recipe object's default
+            output goes.
+
+    Raises:
+        ValueError: ``output_format`` is not a known format.
+        RecipeParseError: The recipe file does not parse.
+    """
+    name, recipe_path = _name_and_path(recipe)
+    return _generate_output(name, recipe_path, output, output_format, base_dir)
+
+
+def generate_targets(
+    recipe: str | Path | Recipe,
+    *,
+    output: str | Path | None = None,
+    output_format: str = "notebook",
+    base_dir: str | Path | None = None,
+) -> list[Path]:
+    """The files a :func:`generate` call with these arguments writes.
+
+    Nothing is written and no DAG is built; only the recipe's name is read.
+    The arguments are those of :func:`generate_output`.
+
+    Returns:
+        The main file first: the notebook or script, or for echodataflow the
+        flow module followed by its five sidecar files.
+
+    Raises:
+        ValueError: ``output_format`` is not a known format.
+        OutputPathError: The path names the wrong kind of thing: an
+            echodataflow folder named like a file or that is a file, a path
+            under a file, or a folder where a file goes. :func:`generate`
+            refuses the same.
+        RecipeParseError: The recipe file does not parse.
+    """
+    name, recipe_path = _name_and_path(recipe)
+    folder = _generate_output(name, recipe_path, output, output_format, base_dir)
+    files = _output_files(name, folder, output_format)
+    _check_output_path(folder, files, output_format)
+    return files
+
+
+#: Suffixes an echodataflow output folder may not have, as they name files.
+_FILE_SUFFIXES = (".py", ".ipynb", ".yaml", ".yml")
+
+
+def _check_output_path(output: Path, files: list[Path], output_format: str) -> None:
+    """Refuse an output path that names the wrong kind of thing.
+
+    Args:
+        output: The notebook or script, or the echodataflow folder.
+        files: The files written there.
+        output_format: One of :data:`GENERATE_FORMATS`.
+
+    Raises:
+        OutputPathError: An echodataflow folder is named like a file or is
+            a file, the output would go under a file, or a file to write is
+            a folder.
+    """
+    if output_format == "echodataflow":
+        if output.suffix.lower() in _FILE_SUFFIXES:
+            raise OutputPathError(
+                f"An echodataflow export is a folder, not a file: {output}"
+            )
+        if output.exists() and not output.is_dir():
+            raise OutputPathError(
+                f"'{output.name}' is a file; an echodataflow export needs a folder."
+            )
+    above = next((parent for parent in output.parents if parent.exists()), None)
+    if above is not None and not above.is_dir():
+        raise OutputPathError(
+            f"'{above.name}' is a file, so the output cannot go under it: {output}"
+        )
+    folders = [file for file in files if file.is_dir()]
+    if folders:
+        raise OutputPathError(f"'{folders[0]}' is a folder; a file goes there.")
+
+
+def _name_and_path(recipe: str | Path | Recipe) -> tuple[str, Path | None]:
+    """A recipe's name, and its file when it is given as a path."""
+    from aa_recipe_manager.parser.yaml_reader import load_recipe
+
+    if isinstance(recipe, (str, Path)):
+        return load_recipe(recipe).name, Path(recipe)
+    return recipe.name, None
+
+
+def _generate_output(
+    name: str,
+    recipe_path: Path | None,
+    output: str | Path | None,
+    output_format: str,
+    base_dir: str | Path | None,
+) -> Path:
+    """The file, or echodataflow folder, :func:`generate` writes for ``name``."""
+    from aa_recipe_manager.generator.echodataflow.sidecars import flow_slug
+
+    if output_format not in GENERATE_FORMATS:
+        raise ValueError(
+            f"Unknown output format {output_format!r}. Available: "
+            + ", ".join(GENERATE_FORMATS)
+        )
+    if output is not None:
+        return Path(output)
+    if recipe_path is not None:
+        folder = recipe_path.parent
+    else:
+        folder = Path(base_dir) if base_dir is not None else Path(".")
+    if output_format == "echodataflow":
+        return folder / "echodataflow_out" / flow_slug(name)
+    return folder / f"{name}{GENERATE_FORMATS[output_format]}"
+
+
+def _output_files(name: str, output: Path, output_format: str) -> list[Path]:
+    """The files written at ``output``, the main one first."""
+    from aa_recipe_manager.generator.echodataflow.sidecars import (
+        flow_slug,
+        module_name,
+        sidecar_names,
+    )
+
+    if output_format != "echodataflow":
+        return [output]
+    slug = flow_slug(name)
+    return [output / module_name(slug), *(output / n for n in sidecar_names(slug))]
 
 
 def dry_run(
@@ -408,6 +559,7 @@ def recipe_graph(
     hashes: dict[str, str] | None = None,
     allow_unknown_ops: bool = False,
     source: str | None = None,
+    spec_dirs: Sequence[str | Path] = (),
 ) -> dict[str, Any]:
     """Build the flow diagram document for a recipe file or Recipe.
 
@@ -423,6 +575,7 @@ def recipe_graph(
             root steps and inputs are labelled with it (``document``,
             ``declared_in``) as they are for a path. Defaults to the recipe's
             name. Ignored for a path.
+        spec_dirs: Extra spec library folders, as for :func:`execute`.
 
     Returns:
         The graph document (schema 2), JSON serializable.
@@ -430,6 +583,7 @@ def recipe_graph(
     Raises:
         RecipeParseError: The file is not a valid recipe.
         SpecNotFoundError: An op is unknown and ``allow_unknown_ops`` is false.
+        FileNotFoundError: A folder in ``spec_dirs`` does not exist.
     """
     from aa_recipe_manager.graph import build_recipe_graph
     from aa_recipe_manager.parser.yaml_reader import load_recipe
@@ -447,7 +601,7 @@ def recipe_graph(
         slug = source = loaded.name
     return build_recipe_graph(
         loaded,
-        load_registry(recipe_ops(loaded)),
+        load_registry(recipe_ops(loaded), spec_dirs),
         slug=slug,
         title=title or loaded.name,
         source=source,
@@ -498,6 +652,38 @@ def run_config(
     from aa_recipe_manager.config import load_run_config
 
     return load_run_config(explicit, recipe_path=recipe_path, cwd=cwd)
+
+
+def resolve_spec_dir(spec_dir: str | Path) -> Path:
+    """Return the folder a ``spec_dirs`` entry names.
+
+    Args:
+        spec_dir: A folder path, or ``contrib:<name>`` for a spec set shipped
+            with the package.
+
+    Raises:
+        FileNotFoundError: The folder does not exist.
+    """
+    from aa_recipe_manager.registry.loader import resolve_spec_dir as _resolve
+
+    return _resolve(spec_dir)
+
+
+def check_spec_libraries(recipe: Recipe, spec_dirs: Sequence[str | Path]) -> None:
+    """Load the spec libraries for the ops a recipe uses, as a run would.
+
+    Args:
+        recipe: The recipe, flattened.
+        spec_dirs: Extra spec library folders, as for :func:`execute`.
+
+    Raises:
+        FileNotFoundError: A folder does not exist.
+        ValueError: Two library files define a needed op, a needed spec is
+            invalid, or a library file is not valid YAML.
+    """
+    from aa_recipe_manager.registry.loader import load_registry, recipe_ops
+
+    load_registry(recipe_ops(recipe), spec_dirs)
 
 
 def export_schema() -> dict[str, Any]:
@@ -931,6 +1117,7 @@ def execute(
     events: EventSink | None = None,
     cancel: CancelToken | None = None,
     spec_dirs: Sequence[str | Path] = (),
+    use_span_index: bool = True,
 ) -> Any:
     """Execute a recipe's pipeline directly in the current process.
 
@@ -1060,6 +1247,13 @@ def execute(
         ``registry/contrib``. Only the specs the recipe needs are loaded, and
         a library never replaces a built in op, so built in step hashes are
         unchanged.
+    use_span_index:
+        Use the span index, the recorded first and last time of each saved
+        per-item Dataset, to skip a mapped step that declares a span precheck,
+        such as a ``select_ping_time_range`` window, without reading its input
+        when the window misses that item. Every save is recorded in the index
+        either way, so False only stops the skipping. No hash changes either
+        way.
 
     Returns the :class:`ExecutionResult`.
     """
@@ -1127,6 +1321,7 @@ def execute(
         events=events,
         recipe_path=recipe if isinstance(recipe, (str, Path)) else None,
         cancel=cancel,
+        use_span_index=use_span_index,
     )
 
     sidecar_loc: StorageLocation | None = None
@@ -1213,11 +1408,13 @@ def clean(
     ``"intermediate"`` (default), ``"all"``, and ``"stale"``. When ``dry_run`` is
     true the locations that would be deleted are returned without being removed.
     ``storage_options`` authenticates remote cache access and remote-input
-    fingerprinting, mirroring :func:`execute`.
+    fingerprinting, mirroring :func:`execute`. ``"stale"`` keeps an entry
+    saved under the earlier pipeline input hash rule, which still serves its
+    step.
     """
     from aa_recipe_manager.executor import (
         CheckpointManager,
-        compute_step_hashes,
+        compute_step_fingerprints,
     )
 
     if mode not in {"intermediate", "all", "stale"}:
@@ -1225,12 +1422,18 @@ def clean(
             f"clean mode must be 'intermediate', 'all', or 'stale'; got {mode!r}"
         )
     dag = _load_dag(recipe, input_values=inputs, check_versions=False)
-    manager = CheckpointManager(
-        user_cache_dir,
-        compute_step_hashes(dag, inputs or {}, storage_options=storage_options),
-        storage_options=storage_options,
+    fingerprints = compute_step_fingerprints(
+        dag, inputs or {}, storage_options=storage_options
     )
-    return manager.clean(dag, mode=mode, dry_run=dry_run)  # type: ignore[arg-type]
+    manager = CheckpointManager(
+        user_cache_dir, fingerprints.hashes, storage_options=storage_options
+    )
+    return manager.clean(
+        dag,
+        mode=mode,  # type: ignore[arg-type]
+        dry_run=dry_run,
+        legacy_hashes=fingerprints.legacy_hashes,
+    )
 
 
 def explain_cache(
@@ -1374,6 +1577,9 @@ class StepHash:
     step_hash: str
     fanned_out: bool
     payload: dict[str, Any]
+    #: The step's hash under the earlier pipeline input rule, when it differs.
+    #: An entry saved before the rule changed sits there and is still read.
+    legacy_hash: str | None = None
 
 
 def step_hashes(
@@ -1422,6 +1628,7 @@ def step_hashes(
             step_hash=fingerprints.hashes[step_id],
             fanned_out=node.is_mapped or node.is_swept,
             payload=fingerprints.payloads[step_id],
+            legacy_hash=fingerprints.legacy_hashes.get(step_id),
         )
     return found
 
@@ -1437,6 +1644,7 @@ def step_artifacts(
     fingerprint_cache: dict[tuple[str, str], Any] | None = None,
     base_dir: str | Path | None = None,
     instance_probe_limit: int = 32,
+    spec_dirs: Sequence[str | Path] = (),
 ) -> StepArtifacts:
     """Where a step's checkpointed outputs are, per tier, without running anything.
 
@@ -1459,6 +1667,7 @@ def step_artifacts(
             checked and fingerprinted under (default: the working directory).
         instance_probe_limit: Above this many instances, which are held is
             read from one listing per tier instead of a probe per instance.
+        spec_dirs: Extra spec library folders, as for :func:`execute`.
 
     Returns:
         A :class:`StepArtifacts` with one :class:`ArtifactInfo` per output of
@@ -1470,7 +1679,11 @@ def step_artifacts(
     from aa_recipe_manager.artifacts import step_artifacts as _step_artifacts
 
     dag = _load_dag(
-        recipe, input_values=inputs, check_versions=False, base_dir=base_dir
+        recipe,
+        input_values=inputs,
+        check_versions=False,
+        base_dir=base_dir,
+        spec_dirs=spec_dirs,
     )
     return _step_artifacts(
         dag,
@@ -1497,6 +1710,7 @@ def artifact_json(
     fingerprint_cache: dict[tuple[str, str], Any] | None = None,
     base_dir: str | Path | None = None,
     max_bytes: int = 1 << 20,
+    spec_dirs: Sequence[str | Path] = (),
 ) -> ArtifactJson:
     """Read back one json output of a plain step at its current hash.
 
@@ -1517,6 +1731,7 @@ def artifact_json(
         base_dir: Directory that relative local paths in the recipe are
             checked and fingerprinted under (default: the working directory).
         max_bytes: Largest artifact read.
+        spec_dirs: Extra spec library folders, as for :func:`execute`.
 
     Returns:
         An :class:`ArtifactJson` with the parsed value in ``data``.
@@ -1530,7 +1745,11 @@ def artifact_json(
     from aa_recipe_manager.artifacts import artifact_json as _artifact_json
 
     dag = _load_dag(
-        recipe, input_values=inputs, check_versions=False, base_dir=base_dir
+        recipe,
+        input_values=inputs,
+        check_versions=False,
+        base_dir=base_dir,
+        spec_dirs=spec_dirs,
     )
     return _artifact_json(
         dag,

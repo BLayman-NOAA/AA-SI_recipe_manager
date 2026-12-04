@@ -550,15 +550,12 @@ export const useEchogramStore = create<EchogramState>((set, get) => {
   };
 
   /**
-   * Draw a line choice over its output's default value: the resolution in
-   * hand when it is that output's, else that output asked for. A step with no
-   * value layer gets its default value first, so a line never draws alone.
+   * Add a line choice as a layer of its own: the resolution in hand when it
+   * is that output's, else that output asked for. No value is added with it.
    */
   const pickLine = async (sid: string, step: string, stepHash: string, resolution: Resolution, choice: Choice) => {
     const line = choice.var;
     if (!line) return;
-    const valued = get().layers.some((layer) => layer.sid === sid && layer.step === step && layer.kind === 'value');
-    if (!valued && resolution.kind) await add(sid, step, stepHash, resolution);
     if (resolution.output === choice.output) return add(sid, step, stepHash, resolution, line);
     const found = await lookUp(sid, step, choice, { output: choice.output });
     if (found) await add(sid, step, found.stepHash, found.resolution, line);

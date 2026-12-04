@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from packaging.specifiers import SpecifierSet
 
-from aa_recipe_manager.resolver.params import resolve_input_refs
+from aa_recipe_manager.resolver.params import effective_inputs, resolve_input_refs
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -149,13 +149,7 @@ class DryRunEngine:
         errors: list[str] = []
         report_warnings: list[str] = []
         resolved_steps: list[DryRunStepInfo] = []
-        input_values = {
-            name: decl.default
-            for name, decl in dag.recipe.inputs.items()
-            if decl.default is not None
-        }
-        if inputs:
-            input_values.update(inputs)
+        input_values = effective_inputs(dag.recipe.inputs, inputs)
         self._check_required_inputs(dag, inputs or {}, errors)
         needed = required_inputs(dag)
 

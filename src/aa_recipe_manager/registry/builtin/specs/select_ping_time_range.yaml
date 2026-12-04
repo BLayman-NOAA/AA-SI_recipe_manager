@@ -124,6 +124,20 @@ params:
       still trims to the true window.
     required: false
     default: null
+  pad:
+    type: str
+    description: >
+      Duration such as "60s" added to both ends of every window, after any
+      snapping. Set it when this feeds smooth_sv, which trims back to the true
+      window itself.
+    notes: >
+      A windowed operation needs a few pings past each end of the window to
+      treat its first and last pings like the rest. The pad is in time, not
+      pings, so a mapped selection also keeps the neighbouring file those
+      pings come from. A generous pad costs little, since the extra pings are
+      trimmed off downstream.
+    required: false
+    default: null
   allow_empty:
     type: bool
     description: >
@@ -160,3 +174,6 @@ implementations:
       dim: dim
     output_map:
       ds_Sv: __return__
+    span_precheck:
+      callable_path: aa_si_utils.utils.ping_time_selection_is_empty
+      input: ds_Sv

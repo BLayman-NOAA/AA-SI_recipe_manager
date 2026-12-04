@@ -11,7 +11,6 @@ example) it is loaded and every instance is checked. Nothing is written.
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -32,8 +31,9 @@ from aa_recipe_manager.executor.engine.tasks import (
     running_readers,
     skippable_members,
 )
-from aa_recipe_manager.executor.tiered import SURVEY_TIER, USER_TIER
+from aa_recipe_manager.executor.tiered import SURVEY_TIER, USER_TIER, probe_map
 from aa_recipe_manager.parallel import (
+    choose_instance_address,
     derive_instance_hash,
     expand_sweep,
     group_mapped_chains,
@@ -75,9 +75,6 @@ PLANNED_TO_DISPOSITION = {
     "pruned": "pruned",
     "untargeted": "untargeted",
 }
-
-_PROBE_THREADS = 8
-
 
 @dataclass
 class StepPreview:
@@ -497,10 +494,7 @@ class Prober:
         )
 
     def map(self, fn: Callable[[Any], Any], items: list[Any]) -> list[Any]:
-        if not self.remote or len(items) < 2:
-            return [fn(item) for item in items]
-        with ThreadPoolExecutor(max_workers=_PROBE_THREADS) as pool:
-            return list(pool.map(fn, items))
+        return probe_map(fn, items, self.remote)
 
     def held(self, dag: PipelineDAG, step_ids: list[str]) -> dict[str, list[str]]:
         """Tiers holding each plain step (its marker, for a side effect step)."""
@@ -552,6 +546,46 @@ class Prober:
             },
             True,
         )
+
+    def instance_addresses(
+        self, step_id: str, base_hash: str, discriminators: list[dict[str, Any]]
+    ) -> tuple[list[str], dict[str, list[bool]], bool]:
+        """Each instance's address, and what :meth:`instances_held` says of it.
+
+        An instance no tier holds at the address derived from ``base_hash``
+        takes the one derived from the step's earlier-rule hash when a tier
+        holds that and no run recorded it at another hash (see
+        :func:`choose_instance_address` and
+        ``TieredCheckpointStore.aliased_elsewhere``).
+
+        Returns:
+            The addresses in fan out order, then the two values of
+            :meth:`instances_held` for them.
+        """
+        addresses = [derive_instance_hash(base_hash, d) for d in discriminators]
+        held, listed = self.instances_held(step_id, addresses)
+        legacy_base = self.store.legacy_hashes.get(step_id)
+        missing = [
+            i
+            for i in range(len(addresses))
+            if not any(held[tier][i] for tier in self.tiers)
+        ]
+        if legacy_base is None or legacy_base == base_hash or not missing:
+            return addresses, held, listed
+        earlier = [
+            derive_instance_hash(legacy_base, discriminators[i]) for i in missing
+        ]
+        earlier_held, earlier_listed = self.instances_held(step_id, earlier)
+        for at, i in enumerate(missing):
+            found = any(
+                earlier_held[tier][at] for tier in self.tiers
+            ) and not self.store.aliased_elsewhere(step_id, earlier[at], addresses[i])
+            chosen = choose_instance_address(addresses[i], earlier[at], False, found)
+            if chosen != addresses[i]:
+                addresses[i] = chosen
+                for tier in self.tiers:
+                    held[tier][i] = earlier_held[tier][at]
+        return addresses, held, listed or earlier_listed
 
 
 def map_source_items(
@@ -685,8 +719,9 @@ def _chain_previews(
         if not instance_cache_readable(node, hashes.get(mid)):
             held[mid] = {tier: [False] * n for tier in probe.tiers}
             continue
-        instance_hashes = [derive_instance_hash(hashes[mid], d) for d in discriminators]
-        held[mid], was_listed = probe.instances_held(mid, instance_hashes)
+        _, held[mid], was_listed = probe.instance_addresses(
+            mid, hashes[mid], discriminators
+        )
         if was_listed:
             listed.add(mid)
 

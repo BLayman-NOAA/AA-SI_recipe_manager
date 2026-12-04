@@ -3,7 +3,7 @@ import { act, renderHook, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EditResponse, SaveAsResult, SessionDocument } from '../src/api/models';
+import type { EditResponse, ExportRequest, ExportResult, SaveAsResult, SessionDocument } from '../src/api/models';
 import {
   applyEdit,
   queryKeys,
@@ -14,9 +14,11 @@ import {
   useSync,
   useUndo,
 } from '../src/api/queries';
+import { EXPORT_FORMATS, ExportDialog, PREVIEW_DELAY_MS, unsavedNote } from '../src/editing/ExportDialog';
 import { historyLabel, setCheckpoint, setParam } from '../src/editing/operations';
 import { defaultSaveAsPath, rehashText, SaveAsDialog } from '../src/editing/SaveAsDialog';
 import { SaveDialog } from '../src/editing/SaveDialog';
+import { REVOKE_DELAY_MS } from '../src/editing/saveLocal';
 import { useEditingStore } from '../src/editing/store';
 import { RUN_ALL } from '../src/runs/intent';
 import { useSessionStore } from '../src/state/session';
@@ -84,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -265,12 +268,33 @@ describe('SaveDialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'Save' });
     expect(within(dialog).getByText('sub/leaf.yaml')).toBeInTheDocument();
     expect(within(dialog).getByText('C:/recipes/sub/leaf.yaml')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        'Save writes these files on disk. Other recipes and people that use them get the change.',
+      ),
+    ).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(bodyOf(fetchMock, `POST ${BASE}/save`)).toEqual({ overwrite: false });
     expect(useEditingStore.getState().notice).toBe('Saved 1 file');
     expect(client.getQueryData<SessionDocument>(queryKeys.session(SID))?.dirty).toEqual([]);
+  });
+
+  it('lists a value the run config sets as staying in the session', () => {
+    const kept = editableSession({
+      version: 4,
+      inputs: { ...editableSession().inputs, kept: ['n'] },
+    });
+    renderWithClient(<SaveDialog session={kept} onClose={() => {}} />, clientWithSession(kept));
+    const dialog = screen.getByRole('dialog', { name: 'Save' });
+    expect(within(dialog).getByText('Nothing is unsaved.')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        'Save leaves n in this session: the run config file sets it, the recipe declares it required, or the session does not edit the file that declares it.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
   it('offers Overwrite on a 409 ChangedOnDisk', async () => {
@@ -340,6 +364,17 @@ describe('SaveAsDialog', () => {
     existing: [],
     dry_run: true,
   };
+
+  it('says the session values go into the saved recipe', () => {
+    const value = { name: 'n', document: 'with_sub.yaml', default: 3, value: 4 };
+    const valued = editableSession({ version: 4, inputs: { ...session.inputs, unsaved: [value] } });
+    mockApi({ [`POST ${BASE}/save-as`]: { session: valued, result: dryRun } });
+    renderWithClient(<SaveAsDialog session={valued} onClose={() => {}} />, clientWithSession(valued));
+    expect(
+      screen.getByText('Input values changed in this session, written as defaults into the saved recipe:'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Values to save' })).toHaveTextContent('n: 3 to 4');
+  });
 
   it('offers a copy beside the original', () => {
     expect(defaultSaveAsPath('C:/recipes/with_sub.yaml')).toBe('C:/recipes/with_sub_copy.yaml');
@@ -468,6 +503,595 @@ describe('SaveAsDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText("'WITH_SUB.yaml' is the recipe's own file; use Save.")).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Save As' })).toBeInTheDocument();
+  });
+});
+
+describe('ExportDialog', () => {
+  it('says which unsaved state the export carries', () => {
+    const clean = editableSession();
+    const value = { name: 'n', document: 'with_sub.yaml', default: 3, value: 4 };
+    expect(unsavedNote(clean)).toBeNull();
+    expect(unsavedNote({ ...clean, dirty: ['sub/leaf.yaml'] })).toBe('The export includes the unsaved edits.');
+    expect(unsavedNote({ ...clean, inputs: { ...clean.inputs, kept: ['n'] } })).toBe(
+      'The export includes the input values set in this session.',
+    );
+    expect(unsavedNote({ dirty: ['sub/leaf.yaml'], inputs: { ...clean.inputs, unsaved: [value] } })).toBe(
+      'The export includes the unsaved edits and the input values set in this session.',
+    );
+  });
+
+  const session = editableSession({ version: 4 });
+  const NOTEBOOK = 'C:/recipes/stage9_pipeline.ipynb';
+  const FOLDER = 'C:/recipes/echodataflow_out/stage9_pipeline';
+
+  /** A dry run or export answer for a request body, written where the body says. */
+  function answer(body: ExportRequest, extra: Partial<ExportResult> = {}): { result: ExportResult } {
+    const target = body.path ?? (body.format === 'echodataflow' ? FOLDER : NOTEBOOK);
+    const written = body.format === 'echodataflow' ? [`${target}/flows_stage9_pipeline.py`, `${target}/README.md`] : [target];
+    return { result: { format: body.format, target, written, existing: [], unsaved: false, ...extra } };
+  }
+
+  const serverChoice = () => screen.getByRole('radio', { name: /^The server/ });
+  const localChoice = () => screen.getByRole('radio', { name: /^This computer/ });
+  const saveButton = () => screen.getByRole('button', { name: 'Save…' });
+
+  function exportBodies(fetchMock: ReturnType<typeof mockApi>): ExportRequest[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === `${BASE}/export`)
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  }
+
+  it('waits for a destination, and nothing is asked of the server until one is chosen', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+    });
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    expect(serverChoice()).not.toBeChecked();
+    expect(localChoice()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+    expect(screen.queryByRole('textbox', { name: 'Export path' })).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(exportBodies(fetchMock)).toHaveLength(0);
+
+    await user.click(serverChoice());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Export path' })).toHaveValue(NOTEBOOK));
+    expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+
+    await user.click(localChoice());
+    expect(screen.queryByRole('textbox', { name: 'Export path' })).toBeNull();
+    expect(screen.queryByText('Files to write')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+  });
+
+  it('prefills the path from a dry run with no path and lists the files', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) =>
+        answer(JSON.parse(String(init?.body)), { unsaved: true }),
+    });
+    const edited = { ...session, dirty: ['sub/leaf.yaml'] };
+    renderWithClient(<ExportDialog session={edited} onClose={() => {}} />, clientWithSession(edited));
+    await user.click(serverChoice());
+
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+    expect(screen.getByRole('radio', { name: 'Jupyter notebook' })).toBeChecked();
+    expect(screen.getByText(EXPORT_FORMATS[0].note)).toBeInTheDocument();
+    expect(screen.getByText(NOTEBOOK, { selector: 'li' })).toBeInTheDocument();
+    expect(screen.getByText('The export includes the unsaved edits.')).toBeInTheDocument();
+    expect(exportBodies(fetchMock)[0]).toEqual({ format: 'notebook', path: null, overwrite: false, dry_run: true, include_tracker: false });
+  });
+
+  it('offers the tracker for a notebook only, off by default, and sends it when ticked', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+    });
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    const options = screen.getByRole('group', { name: 'Notebook options' });
+    const tracker = within(options).getByRole('checkbox', { name: 'Include the tracker' });
+    expect(tracker).not.toBeChecked();
+
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+    expect(screen.queryByRole('group', { name: 'Notebook options' })).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Jupyter notebook' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Include the tracker' }));
+    await user.click(serverChoice());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Export path' })).toHaveValue(NOTEBOOK));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(exportBodies(fetchMock).filter((body) => !body.dry_run)).toEqual([
+      { format: 'notebook', path: NOTEBOOK, overwrite: false, dry_run: false, include_tracker: true },
+    ]);
+  });
+
+  it('refetches the default on a format change, and keeps a typed path', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+    });
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(serverChoice());
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+    await waitFor(() => expect(path).toHaveValue(FOLDER));
+    expect(screen.getByText(/runs the recipe once, end to end/)).toBeInTheDocument();
+    expect(screen.getByText(`${FOLDER}/README.md`)).toBeInTheDocument();
+    expect(exportBodies(fetchMock).at(-1)).toMatchObject({ format: 'echodataflow', path: null, dry_run: true });
+
+    await user.clear(path);
+    await user.type(path, 'C:/recipes/mine.py');
+    expect(screen.queryByText('Files to write')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+    expect(path).toHaveValue('C:/recipes/mine.py');
+    expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull();
+
+    // The typed path is previewed by itself, once, a moment after the typing stops.
+    expect(await screen.findByText('C:/recipes/mine.py', { selector: 'li' })).toBeInTheDocument();
+    expect(exportBodies(fetchMock).filter((body) => body.path !== null)).toHaveLength(1);
+    expect(exportBodies(fetchMock).at(-1)).toEqual({
+      format: 'script',
+      path: 'C:/recipes/mine.py',
+      overwrite: false,
+      dry_run: true,
+      include_tracker: false,
+    });
+  });
+
+  it('ticks Overwrite on a 409 TargetExists, exports when asked again and sets the notice', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => {
+        const body = JSON.parse(String(init?.body)) as ExportRequest;
+        if (!body.dry_run && !body.overwrite) {
+          return apiErrorResponse(409, 'TargetExists', 'Exists.', { paths: [NOTEBOOK] });
+        }
+        return answer(body);
+      },
+    });
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(serverChoice());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Export path' })).toHaveValue(NOTEBOOK));
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText(`Would replace: ${NOTEBOOK}.`)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Overwrite' })).toBeChecked();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText('Exists.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const real = exportBodies(fetchMock).filter((body) => !body.dry_run);
+    expect(real.map((body) => [body.path, body.overwrite])).toEqual([
+      [NOTEBOOK, false],
+      [NOTEBOOK, true],
+    ]);
+    expect(useEditingStore.getState().notice).toBe(`Exported to ${NOTEBOOK}`);
+  });
+
+  it('exports a path typed a moment ago without a preview taking the answer', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+    });
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(serverChoice());
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+
+    await user.clear(path);
+    await user.type(path, 'C:/recipes/mine.ipynb');
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(useEditingStore.getState().notice).toBe('Exported to C:/recipes/mine.ipynb');
+    await new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS + 100));
+    expect(exportBodies(fetchMock).filter((body) => body.path !== null && body.dry_run)).toHaveLength(0);
+  });
+
+  it('previews again when the tracker is ticked', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+    });
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(serverChoice());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Export path' })).toHaveValue(NOTEBOOK));
+    expect(exportBodies(fetchMock)).toHaveLength(1);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Include the tracker' }));
+
+    await waitFor(() => expect(exportBodies(fetchMock)).toHaveLength(2));
+    expect(exportBodies(fetchMock)[1]).toEqual({
+      format: 'notebook',
+      path: null,
+      overwrite: false,
+      dry_run: true,
+      include_tracker: true,
+    });
+  });
+
+  it('holds what an export was asked with while it is writing, and takes its answer', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    /** Answers the export that is writing: as a file in the way first, then as written. */
+    let settle = () => {};
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => {
+        const body = JSON.parse(String(init?.body)) as ExportRequest;
+        if (body.dry_run) return answer(body);
+        return new Promise((resolve) => {
+          settle = () =>
+            resolve(body.overwrite ? answer(body) : apiErrorResponse(409, 'TargetExists', 'Exists.', { paths: [NOTEBOOK] }));
+        });
+      },
+    });
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(serverChoice());
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+    const script = screen.getByRole('radio', { name: 'Python script' });
+    const held = () => [
+      script,
+      screen.getByRole('checkbox', { name: 'Include the tracker' }),
+      serverChoice(),
+      localChoice(),
+      path,
+      screen.getByRole('button', { name: 'Browse' }),
+    ];
+    const real = () => exportBodies(fetchMock).filter((body) => !body.dry_run);
+
+    // The dry run preview before it left them on; a failed export gives them back.
+    for (const control of held()) expect(control).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(real()).toHaveLength(1));
+    for (const control of held()) expect(control).toBeDisabled();
+    settle();
+    expect(await screen.findByText(`Would replace: ${NOTEBOOK}.`)).toBeInTheDocument();
+    for (const control of held()) expect(control).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(real()).toHaveLength(2));
+    await user.click(script);
+    expect(script).not.toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Jupyter notebook' })).toBeChecked();
+    expect(onClose).not.toHaveBeenCalled();
+    settle();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(useEditingStore.getState().notice).toBe(`Exported to ${NOTEBOOK}`);
+    expect(real().map((body) => [body.format, body.path, body.overwrite])).toEqual([
+      ['notebook', NOTEBOOK, false],
+      ['notebook', NOTEBOOK, true],
+    ]);
+  });
+
+  it("shows the server's reason when the recipe cannot be exported", async () => {
+    const user = userEvent.setup();
+    mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => {
+        const body = JSON.parse(String(init?.body)) as ExportRequest;
+        if (body.format === 'echodataflow') {
+          return apiErrorResponse(400, 'UnsupportedRecipeError', "step 'sw' uses a sweep");
+        }
+        return answer(body);
+      },
+    });
+    const onClose = vi.fn();
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(serverChoice());
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Export path' })).toHaveValue(NOTEBOOK));
+
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+
+    expect(await screen.findByText("step 'sw' uses a sweep")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('clears a failed dry run when the path or the format changes', async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => {
+        const body = JSON.parse(String(init?.body)) as ExportRequest;
+        if (body.format === 'echodataflow') {
+          return apiErrorResponse(400, 'UnsupportedRecipeError', "step 'sw' uses a sweep");
+        }
+        return answer(body);
+      },
+    });
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(serverChoice());
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+    expect(await screen.findByText("step 'sw' uses a sweep")).toBeInTheDocument();
+
+    await user.type(path, 'C:/recipes/mine.py');
+    expect(screen.queryByText("step 'sw' uses a sweep")).toBeNull();
+    expect(await screen.findByText("step 'sw' uses a sweep")).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+    expect(screen.queryByText("step 'sw' uses a sweep")).toBeNull();
+    expect(path).toHaveValue('C:/recipes/mine.py');
+
+    // An emptied path goes back to the default on the next format change.
+    await user.clear(path);
+    await user.click(screen.getByRole('radio', { name: 'Jupyter notebook' }));
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+    expect(exportBodies(fetchMock).at(-1)).toMatchObject({ format: 'notebook', path: null, dry_run: true });
+  });
+
+  it('browses to a server folder, keeping the name, and the path counts as typed', async () => {
+    const user = userEvent.setup();
+    const folders = (path: string) => `GET /api/folders?path=${encodeURIComponent(path)}`;
+    const roots = ['C:/recipes'];
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [folders('C:/recipes')]: { path: 'C:/recipes', parent: null, folders: ['HB1603'], files: ['a.yaml'], roots },
+      [folders('C:/recipes/HB1603')]: {
+        path: 'C:/recipes/HB1603',
+        parent: 'C:/recipes',
+        folders: [],
+        files: [],
+        roots,
+      },
+    });
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(serverChoice());
+    const path = screen.getByRole('textbox', { name: 'Export path' });
+    await waitFor(() => expect(path).toHaveValue(NOTEBOOK));
+    expect(screen.getByText('Path on the server')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Folders on the server' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Browse' }));
+    await user.click(await screen.findByRole('button', { name: 'HB1603' }));
+    expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use this folder' }));
+
+    const chosen = 'C:/recipes/HB1603/stage9_pipeline.ipynb';
+    expect(path).toHaveValue(chosen);
+    expect(screen.queryByRole('group', { name: 'Folders on the server' })).toBeNull();
+    expect(await screen.findByText(chosen, { selector: 'li' })).toBeInTheDocument();
+    expect(exportBodies(fetchMock).at(-1)).toEqual({ format: 'notebook', path: chosen, overwrite: false, dry_run: true, include_tracker: false });
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+    expect(path).toHaveValue(chosen);
+  });
+
+  /** A folder on this computer, in memory, as the File System Access API gives one. */
+  class LocalFolderFake {
+    folders = new Map<string, LocalFolderFake>();
+    files = new Map<string, string>();
+    constructor(readonly name: string) {}
+
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      let folder = this.folders.get(name);
+      if (!folder) {
+        if (!options?.create) throw new DOMException('Not found', 'NotFoundError');
+        folder = new LocalFolderFake(name);
+        this.folders.set(name, folder);
+      }
+      return folder;
+    }
+
+    async getFileHandle(name: string, options?: { create?: boolean }) {
+      if (!this.files.has(name)) {
+        if (!options?.create) throw new DOMException('Not found', 'NotFoundError');
+        this.files.set(name, '');
+      }
+      return localFile(name, (text) => this.files.set(name, text));
+    }
+  }
+
+  function localFile(name: string, save: (text: string) => void) {
+    return {
+      name,
+      createWritable: async () => {
+        let text = '';
+        return {
+          write: async (data: string) => {
+            text += data;
+          },
+          close: async () => save(text),
+        };
+      },
+    };
+  }
+
+  const FLOW_FILES = ['flows_stage9_pipeline.py', 'flow_registry_entry.txt', 'README.md'];
+
+  /** The export content route: the default name and each file's text. */
+  function contentRoute(init: RequestInit | undefined) {
+    const { format } = JSON.parse(String(init?.body)) as { format: ExportRequest['format'] };
+    if (format === 'echodataflow') {
+      return { format, name: 'stage9_pipeline', files: FLOW_FILES.map((name) => ({ name, text: `text of ${name}` })) };
+    }
+    const name = format === 'notebook' ? 'stage9_pipeline.ipynb' : 'stage9_pipeline.py';
+    return { format, name, files: [{ name, text: `the ${format}` }] };
+  }
+
+  function contentCalls(fetchMock: ReturnType<typeof mockApi>): number {
+    return fetchMock.mock.calls.filter(([url]) => url === `${BASE}/export/content`).length;
+  }
+
+  it('offers this computer for a file always, and for a flow where the browser has the folder window', async () => {
+    const user = userEvent.setup();
+    mockApi({ [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))) });
+    const first = renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(localChoice());
+    expect(screen.getByText('Your browser downloads the file to its downloads folder.')).toBeInTheDocument();
+    const buttons = within(screen.getByRole('dialog')).getAllByRole('button').map((button) => button.textContent);
+    expect(buttons.slice(-2)).toEqual(['Download', 'Cancel']);
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+    expect(localChoice()).toBeDisabled();
+    expect(localChoice()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+    first.unmount();
+
+    vi.stubGlobal('showSaveFilePicker', vi.fn());
+    vi.stubGlobal('showDirectoryPicker', vi.fn());
+    renderWithClient(<ExportDialog session={session} onClose={() => {}} />, clientWithSession(session));
+    await user.click(localChoice());
+    expect(screen.getByText('Your browser asks where to save the file.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+    expect(localChoice()).toBeChecked();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it('downloads a script where the browser has no save window', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const onClose = vi.fn();
+    mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [`POST ${BASE}/export/content`]: contentRoute,
+    });
+    const blobs: Blob[] = [];
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', {
+      createObjectURL: (blob: Blob) => `blob:${blobs.push(blob)}`,
+      revokeObjectURL: revoke,
+    });
+    const names: string[] = [];
+    const inDocument: boolean[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+      inDocument.push(this.isConnected);
+    });
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(localChoice());
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    click.mockRestore();
+    expect(names).toEqual([`${session.graph.recipe.name}.py`]);
+    expect(inDocument).toEqual([true]);
+    expect(document.querySelector('a[download]')).toBeNull();
+    expect(await blobs[0].text()).toBe('the script');
+    expect(useEditingStore.getState().notice).toBe(`Saved ${session.graph.recipe.name}.py to this computer`);
+    // The URL outlives the click, so the browser can start the download from it.
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(REVOKE_DELAY_MS);
+    expect(revoke).toHaveBeenCalledWith('blob:1');
+  });
+
+  it('saves a notebook here: the window opens in the click, then the file is fetched and written', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [`POST ${BASE}/export/content`]: contentRoute,
+    });
+    const written: string[] = [];
+    const picker = vi.fn(async () => {
+      expect(contentCalls(fetchMock)).toBe(0);
+      return localFile('mine.ipynb', (text) => written.push(text));
+    });
+    vi.stubGlobal('showSaveFilePicker', picker);
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(localChoice());
+
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(picker).toHaveBeenCalledWith({
+      suggestedName: `${session.graph.recipe.name}.ipynb`,
+      types: [{ description: 'Jupyter notebook', accept: { 'application/x-ipynb+json': ['.ipynb'] } }],
+    });
+    expect(bodyOf(fetchMock, `POST ${BASE}/export/content`)).toEqual({ format: 'notebook', include_tracker: false });
+    expect(written).toEqual(['the notebook']);
+    expect(useEditingStore.getState().notice).toBe('Saved mine.ipynb to this computer');
+    expect(exportBodies(fetchMock).filter((body) => !body.dry_run)).toHaveLength(0);
+  });
+
+  it('does nothing when the save window is cancelled, and shows a server refusal', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [`POST ${BASE}/export/content`]: () => apiErrorResponse(422, 'RecipeValidationError', 'The recipe is invalid.'),
+    });
+    const picker = vi.fn().mockRejectedValueOnce(new DOMException('The user aborted a request.', 'AbortError'));
+    picker.mockResolvedValue(localFile('x.py', () => {}));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(localChoice());
+    await user.click(screen.getByRole('radio', { name: 'Python script' }));
+
+    await user.click(saveButton());
+    await waitFor(() => expect(picker).toHaveBeenCalledTimes(1));
+    expect(contentCalls(fetchMock)).toBe(0);
+    expect(screen.queryByText(/aborted/)).toBeNull();
+
+    await user.click(saveButton());
+    expect(await screen.findByText('The recipe is invalid.')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('saves a flow into a folder named after it, asking before replacing files there', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const fetchMock = mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [`POST ${BASE}/export/content`]: contentRoute,
+    });
+    const chosen = new LocalFolderFake('work');
+    const old = await chosen.getDirectoryHandle('stage9_pipeline', { create: true });
+    old.files.set('README.md', 'mine');
+    const picker = vi.fn(async () => {
+      expect(contentCalls(fetchMock)).toBe(0);
+      return chosen;
+    });
+    vi.stubGlobal('showDirectoryPicker', picker);
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(localChoice());
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+
+    await user.click(saveButton());
+    expect(await screen.findByText('Already on this computer: work/stage9_pipeline/README.md.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Overwrite on this computer' })).toBeChecked();
+    expect(old.files.get('README.md')).toBe('mine');
+    expect(old.files.size).toBe(1);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(picker).toHaveBeenCalledTimes(1);
+    expect(picker).toHaveBeenCalledWith({ mode: 'readwrite' });
+    expect([...old.files.keys()].sort()).toEqual([...FLOW_FILES].sort());
+    expect(old.files.get('README.md')).toBe('text of README.md');
+    expect(useEditingStore.getState().notice).toBe('Saved stage9_pipeline to this computer');
+  });
+
+  it('saves a flow into a new folder at once', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    mockApi({
+      [`POST ${BASE}/export`]: (init: RequestInit | undefined) => answer(JSON.parse(String(init?.body))),
+      [`POST ${BASE}/export/content`]: contentRoute,
+    });
+    const chosen = new LocalFolderFake('work');
+    vi.stubGlobal('showDirectoryPicker', vi.fn(async () => chosen));
+    renderWithClient(<ExportDialog session={session} onClose={onClose} />, clientWithSession(session));
+    await user.click(localChoice());
+    await user.click(screen.getByRole('radio', { name: 'echodataflow flow' }));
+
+    await user.click(saveButton());
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect([...chosen.folders.keys()]).toEqual(['stage9_pipeline']);
+    expect(chosen.folders.get('stage9_pipeline')?.files.get('flow_registry_entry.txt')).toBe(
+      'text of flow_registry_entry.txt',
+    );
   });
 });
 

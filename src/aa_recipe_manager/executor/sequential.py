@@ -30,6 +30,7 @@ from aa_recipe_manager.executor.checkpoint import (
 from aa_recipe_manager.executor.engine.backends.inline import InlineBackend
 from aa_recipe_manager.executor.engine.context import (
     build_run_context,
+    migrate_earlier_entries,
     publish_curated_provenance,
 )
 from aa_recipe_manager.executor.engine.logcapture import install_router
@@ -164,6 +165,7 @@ class SequentialExecutor:
         events: EventSink | None = None,
         recipe_path: str | Path | None = None,
         cancel: CancelToken | None = None,
+        use_span_index: bool = True,
     ) -> ExecutionResult:
         from aa_recipe_manager.provenance.recorder import (
             ProvenanceRecorder,
@@ -222,6 +224,7 @@ class SequentialExecutor:
                 targets=targets,
                 force_steps=force_steps,
                 only=only,
+                use_span_index=use_span_index,
                 publish_provenance=False,
             )
             # Planned before anything is written, so a refused run (run only
@@ -237,6 +240,7 @@ class SequentialExecutor:
                 only=only,
             )
             publish_curated_provenance(ctx)
+            migrate_earlier_entries(ctx)
 
             pipeline_inputs = ctx.pipeline_inputs
             runtime = RuntimeContext(store=ctx.checkpoints)
@@ -414,7 +418,7 @@ class SequentialExecutor:
             raw_record = build_raw_inputs_record(
                 dag,
                 _with_cached_raw_list_sources(dag, result.outputs, checkpoints),
-                pipeline_inputs,
+                ctx.input_values,
                 storage_options,
                 run_id=run_id,
             )
@@ -556,6 +560,12 @@ class SequentialExecutor:
                 step_id: record.to_dict()
                 for step_id, record in result.step_dispositions.items()
             },
+            "earlier_rule": {
+                step_id: record.earlier_rule
+                for step_id, record in result.step_dispositions.items()
+                if record.earlier_rule
+            },
+            "migrated": dict(result.migrated),
             "environment_mismatches": result.environment_mismatches,
         }
         try:

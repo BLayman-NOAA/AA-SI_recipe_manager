@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Preview } from '../src/api/models';
 import { EchogramPane, SECTIONS_KEY, SOURCES_KEY } from '../src/echogram/EchogramPane';
 import { resetGpuContext } from '../src/echogram/gpu';
-import { LINE_ACCENT, restoredLayer } from '../src/echogram/layers';
+import { LINE_ACCENT, NEEDS_VALUE, restoredLayer } from '../src/echogram/layers';
 import { NEEDS_WEBGPU, useEchogramStore } from '../src/echogram/store';
 import { EchogramWatcher } from '../src/echogram/useEchogramStaleness';
 import type { RunStartedData } from '../src/runs/events';
@@ -200,9 +200,10 @@ describe('the echogram pane with a device', () => {
     await user.click(await screen.findByRole('button', { name: 'Add all lines' }));
     const list = await screen.findByRole('list', { name: 'Echogram layers' });
     await waitFor(() => expect(panels[0].lines).toHaveLength(2));
-    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-    expect(panels[0].sources).toEqual([`${SID}/lines/ds/Sv`]);
-    expect(within(list).getByText('ds: line_a, 1 line')).toBeInTheDocument();
+    // Only the lines are added; the value is a layer of its own to add.
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(panels[0].sources).toEqual([]);
+    expect(within(list).getAllByText(NEEDS_VALUE)).toHaveLength(2);
 
     const colour = within(list).getByLabelText('Colour of lines:line_a');
     expect(colour).toHaveValue(LINE_ACCENT);
@@ -213,14 +214,12 @@ describe('the echogram pane with a device', () => {
     expect(drawn('line_a')).toMatchObject({ color: '#ff0000', width: 4, visible: false });
     expect(drawn('line_b')).toMatchObject({ color: LINE_ACCENT, width: 2, visible: true });
     expect(within(list).getByLabelText('Show lines:line_a')).not.toBeChecked();
-    // A value row has no line controls.
-    expect(within(list).queryByLabelText('Colour of lines:Sv')).toBeNull();
 
     await user.click(within(list).getByRole('button', { name: 'Remove lines:line_a' }));
     await waitFor(() => expect(panels[0].lines.map((spec) => spec.id.split('#')[0])).toEqual([`${SID}/lines/ds/line_b`]));
   });
 
-  it('adds three lines over one value from Add all lines, drawing the value once', async () => {
+  it('adds three lines and no value from Add all lines', async () => {
     const user = userEvent.setup();
     const mount = svLine.echogram.resolution.instances[0].mount;
     const three = structuredClone(svLine);
@@ -246,14 +245,12 @@ describe('the echogram pane with a device', () => {
     await act(() => useEchogramStore.getState().show(SID, 'lines'));
     await user.click(await screen.findByRole('button', { name: 'Add all lines' }));
     await waitFor(() => expect(panels[0].lines).toHaveLength(3));
-    expect(panels[0].sources).toEqual([`${SID}/lines/ds/Sv`]);
-    expect(panels[0].retries).toBe(0);
+    expect(panels[0].sources).toEqual([]);
     const rows = useEchogramStore.getState().layers;
-    expect(rows.map((row) => [row.kind, row.state])).toEqual([
-      ['value', 'shown'],
-      ['line', 'shown'],
-      ['line', 'shown'],
-      ['line', 'shown'],
+    expect(rows.map((row) => [row.variable, row.kind])).toEqual([
+      ['line_a', 'line'],
+      ['line_b', 'line'],
+      ['line_c', 'line'],
     ]);
   });
 

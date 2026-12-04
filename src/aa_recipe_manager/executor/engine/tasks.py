@@ -32,9 +32,10 @@ from aa_recipe_manager.exceptions import (
 from aa_recipe_manager.executor.engine.logcapture import capture_output
 from aa_recipe_manager.executor.engine.step import execute_step
 from aa_recipe_manager.executor.invocation import RuntimeContext, _ElementContext
-from aa_recipe_manager.executor.refs import CheckpointRef, ValueRef, resolve_ref
+from aa_recipe_manager.executor.refs import CheckpointRef, ValueRef
 from aa_recipe_manager.executor.runtime_context import execution_context
 from aa_recipe_manager.executor.disposal import dispose_step_outputs
+from aa_recipe_manager.executor.spans import dataset_coord_spans
 from aa_recipe_manager.parallel import (
     derive_instance_hash,
     instance_discriminator,
@@ -104,15 +105,38 @@ class TaskClosure:
         self, store: CheckpointStore | None
     ) -> RuntimeContext:
         """Rebuild a :class:`RuntimeContext` holding every upstream this task
-        reads. ``CheckpointRef`` entries load lazily from ``store``."""
-        runtime = RuntimeContext()
-        loaded: dict[str, dict[str, Any]] = {}
+        reads.
+
+        ``ValueRef`` entries are unwrapped at once. A ``CheckpointRef`` loads
+        from ``store`` on its first read and is then kept, so an instance that
+        never reads an upstream, such as one a span precheck already decided,
+        never opens it.
+        """
+        runtime = _ClosureRuntime(store)
+        slots: dict[str, dict[str, Any]] = {}
         for (step_id, output_name), ref in self.refs.items():
-            bucket = loaded.setdefault(step_id, {})
-            bucket[output_name] = resolve_ref(ref, store)
-        for step_id, bucket in loaded.items():
+            bucket = slots.setdefault(step_id, {})
+            bucket[output_name] = (
+                ref.value if isinstance(ref, ValueRef) else ref
+            )
+        for step_id, bucket in slots.items():
             runtime.record(step_id, bucket)
         return runtime
+
+
+class _ClosureRuntime(RuntimeContext):
+    """A task's upstream values, loading each checkpoint ref once, on first read."""
+
+    def get(self, step_id: str, output_name: str) -> Any:
+        value = super().get(step_id, output_name)
+        self._data[step_id][output_name] = value
+        return value
+
+    def step_outputs(self, step_id: str) -> dict[str, Any]:
+        outputs = super().step_outputs(step_id)
+        if step_id in self._data:
+            self._data[step_id].update(outputs)
+        return outputs
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +179,14 @@ class ChainInstanceTask:
     #: Members a step outside the chain that runs this run reads (see
     #: :func:`running_readers`). ``None`` counts every outside reader.
     read_outside: frozenset[str] | None = None
+    #: Members the client's span precheck found empty for this instance. Each
+    #: reports None outputs without running or reading its input, as a member
+    #: after an empty one does.
+    prefiltered: frozenset[str] = frozenset()
+    #: Members whose time span is reported when a cache hit loads their value,
+    #: so the client can record it in the span index. A member that saves its
+    #: result reports its span regardless.
+    report_spans: frozenset[str] = frozenset()
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +215,9 @@ class MemberResult:
     #: Against a bucket this is often most of a step's time — without the split,
     #: "slow step" and "slow upload" are indistinguishable.
     save_seconds: float = 0.0
+    #: First and last value of each time dimension of this instance's Dataset
+    #: outputs, ``{output: {dim: [first, last]}}``, for the span index.
+    coord_spans: dict[str, Any] | None = None
 
 
 @dataclass
@@ -462,11 +497,25 @@ def member_instance_hash(
     """
     if store is None:
         return None
-    base_hash = wctx.step_hashes.get(mid)
-    if not instance_cache_readable(wctx.dag.nodes[mid], base_hash):
+    if not instance_cache_readable(wctx.dag.nodes[mid], wctx.step_hashes.get(mid)):
         return None
-    return derive_instance_hash(
-        base_hash, instance_discriminator(**_instance_discriminator_kwargs(task))
+    return member_addresses(task, wctx, mid)[0]
+
+
+def member_addresses(
+    task: ChainInstanceTask, wctx: WorkerContext, mid: str
+) -> tuple[str, str | None]:
+    """This instance's two possible addresses for member ``mid``.
+
+    Returns:
+        The address from the member's current hash, then the one from its
+        hash under the earlier pipeline input rule, None when the rules agree.
+    """
+    discriminator = instance_discriminator(**_instance_discriminator_kwargs(task))
+    earlier = wctx.legacy_hashes.get(mid)
+    return (
+        derive_instance_hash(wctx.step_hashes[mid], discriminator),
+        None if earlier is None else derive_instance_hash(earlier, discriminator),
     )
 
 
@@ -509,17 +558,24 @@ def _resumable_members(
     so far is not probed at all: a chain whose last member hits costs one
     probe per instance. A member the client's cache listing ruled out
     (``task.maybe_cached``) is a certain miss and is not probed either.
+
+    A member in ``task.prefiltered`` needs no inputs either, since it reports
+    None without running, so need stops there as it does at a hit. It is not
+    probed itself.
     """
     if store is None or wctx.force:
         return set(), set()
     member_ids = list(task.member_ids)
     cached: set[str] = set()
+    decided = set(task.prefiltered)
     for mid in reversed(member_ids):
-        if mid in wctx.force_steps:
+        if mid in wctx.force_steps or mid in decided:
             continue
         if task.maybe_cached is not None and mid not in task.maybe_cached:
             continue
-        if mid in skippable_members(member_ids, wctx.dag, cached, task.read_outside):
+        if mid in skippable_members(
+            member_ids, wctx.dag, cached | decided, task.read_outside
+        ):
             continue
         inst_hash = member_instance_hash(task, wctx, store, mid)
         if inst_hash is not None and store.has_checkpoint(
@@ -527,7 +583,7 @@ def _resumable_members(
         ):
             cached.add(mid)
     return cached, skippable_members(
-        member_ids, wctx.dag, cached, task.read_outside
+        member_ids, wctx.dag, cached | decided, task.read_outside
     )
 
 
@@ -575,6 +631,48 @@ def skippable_members(
         if mid in needed and mid not in cached:
             needed |= producers.get(mid, set())
     return inside - needed
+
+
+def precheck_inputs(member_ids, dag) -> dict[str, tuple[str, str]]:
+    """Chain members a span precheck can decide, with the output each one reads.
+
+    A member qualifies when its implementation declares ``span_precheck`` and
+    the precheck's input port is the only thing it takes from inside the
+    chain: every param and any other input then comes from outside the chain
+    and can be resolved before the instance runs. Sinks, members with setup or
+    teardown and members that regenerate artifacts never qualify, since
+    skipping them would skip a side effect.
+
+    Args:
+        member_ids: The chain members, in order.
+        dag: The pipeline DAG.
+
+    Returns:
+        ``{member: (source step, source output)}``.
+    """
+    inside = set(member_ids)
+    found: dict[str, tuple[str, str]] = {}
+    for mid in member_ids:
+        node = dag.nodes[mid]
+        impl = node.implementation
+        precheck = getattr(impl, "span_precheck", None)
+        if precheck is None or impl.setup or impl.teardown or node.spec.sink:
+            continue
+        if node.step.regenerate not in (None, "never"):
+            continue
+        if not isinstance(node.step.inputs.get(precheck.input), str):
+            continue
+        in_chain = [
+            edge for edge in dag.edges
+            if edge.target_step_id == mid and edge.source_step_id in inside
+        ]
+        if len(in_chain) != 1:
+            continue
+        edge = in_chain[0]
+        if edge.target_input != precheck.input or not edge.source_output:
+            continue
+        found[mid] = (edge.source_step_id, edge.source_output)
+    return found
 
 
 def chain_external_readers(member_ids, dag, ignored=frozenset()) -> set[str]:
@@ -756,6 +854,26 @@ def _save_member(
     return True
 
 
+def _held_as_none(
+    task: ChainInstanceTask, store: Any, mid: str, inst_hash: str | None
+) -> bool:
+    """Whether a prefiltered member's None result is in the cache already.
+
+    A prefiltered member is not probed (see :func:`_resumable_members`), so
+    it would otherwise be saved again on every run. True only when this run
+    saves the member, the client's cache listing shows its key, and the
+    entry's sidecar records every output as None. An entry that holds
+    values, or cannot show what it holds, is saved over.
+    """
+    if mid not in task.prefiltered or mid not in task.checkpoint_members:
+        return False
+    if inst_hash is None or task.maybe_cached is None:
+        return False
+    if mid not in task.maybe_cached:
+        return False
+    return store.saved_as_none(mid, instance_hash=inst_hash)
+
+
 def _run_chain_members(
     task: ChainInstanceTask,
     wctx: WorkerContext,
@@ -767,7 +885,9 @@ def _run_chain_members(
     """Run every member of one chain instance, appending to ``members``."""
     cached, skippable = _resumable_members(task, wctx, store)
     externally_read = _externally_read_members(task, wctx)
-    read_in_chain = _members_read_inside_chain(task, wctx, skippable)
+    read_in_chain = _members_read_inside_chain(
+        task, wctx, skippable | task.prefiltered
+    )
     with capture_output(log_buffer, tap=_live_log_tap(wctx)):
         for mid in task.member_ids:
             try:
@@ -792,9 +912,12 @@ def _run_chain_members(
 
                 start = time.perf_counter()
                 if mid in cached:
+                    spans = None
                     if mid in read_in_chain:
                         out = store.load(mid, instance_hash=inst_hash)
                         elem_ctx.record(mid, out or {})
+                        if mid in task.report_spans:
+                            spans = dataset_coord_spans(out)
                     members.append(
                         MemberResult(
                             step_id=mid,
@@ -804,6 +927,7 @@ def _run_chain_members(
                             artifacts=[],
                             checkpointed=True,
                             instance_hash=inst_hash,
+                            coord_spans=spans,
                         )
                     )
                     continue
@@ -818,20 +942,28 @@ def _run_chain_members(
                         ),
                     )
 
-                if _empty_upstream(member, task, wctx, elem_ctx):
+                if mid in task.prefiltered or _empty_upstream(
+                    member, task, wctx, elem_ctx
+                ):
                     out = {port: None for port in (member.spec.outputs or {})}
                     elem_ctx.record(mid, out)
-                    saved = _save_member(task, store, mid, inst_hash, out, [])
+                    saved = _held_as_none(
+                        task, store, mid, inst_hash
+                    ) or _save_member(task, store, mid, inst_hash, out, [])
+                    # Carried inline even when saved: the client would
+                    # otherwise reload thousands of saved nulls one at a time.
                     members.append(
                         MemberResult(
                             step_id=mid,
                             disposition="computed",
-                            tier=store.write_tier if saved else None,
+                            tier=store.hit_tier(mid, instance_hash=inst_hash)
+                            if saved
+                            else None,
                             elapsed=0.0,
                             artifacts=[],
                             checkpointed=saved,
                             instance_hash=inst_hash,
-                            inline_outputs=None if saved else out,
+                            inline_outputs=out,
                         )
                     )
                     continue
@@ -864,6 +996,7 @@ def _run_chain_members(
                     if checkpointed:
                         save_seconds = time.perf_counter() - save_start
                 elem_ctx.record(mid, out or {})
+                spans = dataset_coord_spans(out) if checkpointed else None
                 members.append(
                     MemberResult(
                         step_id=mid,
@@ -877,6 +1010,7 @@ def _run_chain_members(
                             out, checkpointed, mid in externally_read
                         ),
                         save_seconds=save_seconds,
+                        coord_spans=spans,
                     )
                 )
             except BaseException as exc:

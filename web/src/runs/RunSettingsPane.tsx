@@ -205,7 +205,7 @@ export function RunSettingsView({ config, problems = [], saving, error, onSet }:
         </section>
       )}
       <p className="rc-field-help">
-        The cache, outputs and temp folders are edited in the Run Config pane, for this session or in the file.
+        The cache, outputs and temp folders are edited in the Config pane, for this session or in the file.
       </p>
     </div>
   );

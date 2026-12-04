@@ -146,6 +146,22 @@ def discover_config_path(
     return None
 
 
+def resolve_spec_dirs(entries: list[str], folder: str | os.PathLike[str]) -> list[str]:
+    """A config's ``spec_dirs`` with relative folders joined onto its folder.
+
+    ``contrib:<name>`` entries and absolute folders are kept as written.
+    """
+    return [
+        item if is_spec_dir_kept(item) else str(Path(folder) / item)
+        for item in entries
+    ]
+
+
+def is_spec_dir_kept(entry: str) -> bool:
+    """Whether a ``spec_dirs`` entry names its folder wherever the config is."""
+    return entry.startswith("contrib:") or Path(entry).is_absolute()
+
+
 def load_run_config(
     explicit: str | os.PathLike[str] | None = None,
     recipe_path: str | os.PathLike[str] | None = None,
@@ -154,15 +170,19 @@ def load_run_config(
     """Discover and parse a run-config file into a :class:`RunConfig`.
 
     Returns an empty ``RunConfig`` when no file is found. Raises ``ValueError``
-    for a malformed file (non-mapping top level, unknown keys, or wrong value
-    types) so mistakes surface loudly instead of being silently ignored.
+    for a malformed file (invalid YAML, non-mapping top level, unknown keys, or
+    wrong value types) so mistakes surface loudly instead of being silently
+    ignored.
     """
     path = discover_config_path(explicit, recipe_path=recipe_path, cwd=cwd)
     if path is None:
         return RunConfig()
 
     with open(path, encoding="utf-8") as handle:
-        data = yaml.safe_load(handle)
+        try:
+            data = yaml.safe_load(handle)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Config file {path} is not valid YAML: {exc}") from exc
 
     if data is None:
         return RunConfig(source=path)
@@ -223,11 +243,7 @@ def load_run_config(
         raise ValueError(
             f"Config file {path}: 'spec_dirs' must be a list of folder paths."
         )
-    spec_dirs = [
-        item if item.startswith("contrib:") or Path(item).is_absolute()
-        else str(path.parent / item)
-        for item in spec_dirs
-    ]
+    spec_dirs = resolve_spec_dirs(spec_dirs, path.parent)
 
     return RunConfig(
         user_cache_dir=data.get("user_cache_dir"),

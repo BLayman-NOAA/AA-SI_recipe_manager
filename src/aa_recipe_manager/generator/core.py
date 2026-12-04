@@ -28,6 +28,15 @@ class CodeGeneratorBackend(Protocol):
         ...
 
 
+def input_values(recipe: Any, given: dict[str, Any] | None) -> dict[str, Any]:
+    """Each declared input's value: the given one, else its default, else None."""
+    given = given or {}
+    return {
+        name: given[name] if given.get(name) is not None else decl.default
+        for name, decl in recipe.inputs.items()
+    }
+
+
 def build_variable_name_map(dag: PipelineDAG) -> dict[tuple[str, str], str]:
     """Pre-compute output variable names for every (step_id, output_name) pair.
 

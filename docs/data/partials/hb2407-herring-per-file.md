@@ -248,13 +248,13 @@
     from aa_si_ml.ml import plot_clustering_report
 
     # Inputs
-    max_depth = None  # TODO: set this value  # float
-    time_min = None  # TODO: set this value  # str
-    time_max = None  # TODO: set this value  # str
-    crop_max_range_m = None  # TODO: set this value  # float
-    mvbs_range_var_max = None  # TODO: set this value  # str
-    echodata = None  # TODO: set this value  # echodata
-    seafloor_depth = None  # TODO: set this value  # dataarray
+    max_depth = None  # optional  # float
+    time_min = None  # optional  # str
+    time_max = None  # optional  # str
+    crop_max_range_m = None  # optional  # float
+    mvbs_range_var_max = None  # optional  # str
+    echodata = None  # optional  # echodata
+    seafloor_depth = None  # optional  # dataarray
 
     # HB2407 level 0, file selection and calibration mapping
 
@@ -289,6 +289,7 @@
     )
     mapping_dict = _result['mapping_dict']
     calibration_dict = _result['calibration_dict']
+    warnings = _result['warnings']
 
     # HB2407 level 1, raw ingest
 

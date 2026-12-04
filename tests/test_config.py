@@ -213,6 +213,13 @@ def test_non_mapping_top_level_raises(tmp_path):
         config.load_run_config(str(p))
 
 
+def test_invalid_yaml_raises_value_error(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("inputs: {factor: 5\nexecutor: [\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="c.yaml is not valid YAML"):
+        config.load_run_config(str(p))
+
+
 def test_bad_user_cache_dir_type_raises(tmp_path):
     p = _write(tmp_path / "c.yaml", {"user_cache_dir": ["a"]})
     with pytest.raises(ValueError, match="user_cache_dir"):

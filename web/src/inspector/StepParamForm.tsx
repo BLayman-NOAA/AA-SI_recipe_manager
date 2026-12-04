@@ -159,7 +159,7 @@ function ParamControl(props: ParamControlProps) {
             <>
               {' '}
               <button type="button" className="rc-link-button" onClick={onOpenRunConfig}>
-                Open Run Config
+                Open Config
               </button>
             </>
           )}
@@ -175,7 +175,7 @@ export interface StepParamFormProps {
   session: SessionDocument;
   /** The survey tier holds the step (its badge's surveyBacked). */
   surveyBacked: boolean;
-  /** Shows the Run Config pane, where a value the run config file sets is edited. */
+  /** Shows the Config pane, where a value the run config file sets is edited. */
   onOpenRunConfig?: () => void;
 }
 

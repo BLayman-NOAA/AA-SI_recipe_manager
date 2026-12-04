@@ -13,6 +13,15 @@ outputs:
   calibration_dict:
     type: dict
     description: Parsed standardized calibration data keyed by channel
+  # Read from the return value's "warnings" key. Kept out of output_map, which
+  # is part of the step's cache identity.
+  warnings:
+    type: list
+    required: false
+    description: >
+      The warnings standardize_calibration_files and build_calibration_mapping
+      return, in that order: about the channels and their spheres, then about
+      any combined records.
 params:
   raw_input_folder:
     type: path

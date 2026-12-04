@@ -577,6 +577,30 @@ def typed_value(value: Any, declared: str | None) -> Any:
     return value
 
 
+def check_input_value(name: str, value: Any, declared: str | None) -> None:
+    """Refuse a value an input of the declared type cannot hold.
+
+    An ``int`` takes a whole number, a ``float`` any number and a ``bool``
+    true or false; a bool is not a number. Other types, and None, pass.
+
+    Args:
+        name: The input, for the message.
+        value: The value given.
+        declared: The input's declared type, or None when unknown.
+
+    Raises:
+        ValueError: The value cannot be of that type.
+    """
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    fits = {
+        "int": isinstance(value, int) and not isinstance(value, bool),
+        "float": number,
+        "bool": isinstance(value, bool),
+    }.get(declared or "", True)
+    if value is not None and not fits:
+        raise ValueError(f"Input {name} is declared {declared}, not {value!r}.")
+
+
 def typed_operations(
     workspace: RecipeWorkspace,
     ops: list[Operation],

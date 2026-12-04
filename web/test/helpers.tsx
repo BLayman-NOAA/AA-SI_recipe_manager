@@ -81,6 +81,8 @@ export function makeSession(overrides: Partial<SessionDocument> = {}): SessionDo
         },
       ],
       values: { n: 3 },
+      unsaved: [],
+      kept: [],
     },
     run_config: {
       user_cache_dir: null,
@@ -143,6 +145,12 @@ export function editableSession(overrides: Partial<SessionDocument> = {}): Sessi
     files: base.files.map((file) => ({ ...file, editable: true })),
     ...overrides,
   });
+}
+
+/** A session as a server older than the page sends it: its inputs without `unsaved` and `kept`. */
+export function olderServerSession(session: SessionDocument): SessionDocument {
+  const { declared, values } = session.inputs;
+  return { ...session, inputs: { declared, values } } as SessionDocument;
 }
 
 /** One step of a preview, computed and held nowhere unless overridden. */

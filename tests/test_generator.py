@@ -5,16 +5,24 @@
 from __future__ import annotations
 
 import ast
+import datetime
 import json
+import math
 import textwrap
 from pathlib import Path
 
 import nbformat
 import pytest
 
+import _stage9_helpers as helpers
 import aa_recipe_manager
 import aa_recipe_manager.api as public_api
-from aa_recipe_manager.generator.backends.notebook import NotebookBackend, _build_variable_name_map_from_dag
+from aa_recipe_manager.exceptions import OutputPathError, RecipeValidationError
+from aa_recipe_manager.generator.backends.notebook import (
+    NotebookBackend,
+    _build_variable_name_map_from_dag,
+    _literal,
+)
 from aa_recipe_manager.generator.backends.script import ScriptBackend
 from aa_recipe_manager.generator.core import CodeGenerator, build_variable_name_map
 from aa_recipe_manager.model.types import (
@@ -23,6 +31,7 @@ from aa_recipe_manager.model.types import (
     Dependency,
     InputDeclaration,
     Implementation,
+    ParamDeclaration,
     PipelineDAG,
     PortDeclaration,
     Recipe,
@@ -1027,3 +1036,394 @@ class TestPublicApiGenerate:
 
         assert result == out
         ast.parse(out.read_text(encoding="utf-8"))
+
+
+def _relative_path_recipe() -> Recipe:
+    """A one step recipe whose path param is the relative folder ``data``."""
+    return helpers.recipe([
+        helpers.step(
+            "count", "count_entries",
+            params={"folder": "data"},
+            param_decls={"folder": ParamDeclaration(type="path")},
+            out_ports={"n": helpers.INT},
+            output_map={"n": "__return__"},
+        )
+    ])
+
+
+class TestGenerateBaseDir:
+    def test_a_relative_path_is_checked_under_base_dir(self, tmp_path, monkeypatch):
+        folder = tmp_path / "recipes"
+        (folder / "data").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path)
+
+        result = public_api.generate(
+            _relative_path_recipe(), output_format="script", base_dir=folder
+        )
+
+        assert result == folder / "stage9_pipeline.py"
+        assert result.exists()
+
+    def test_without_base_dir_the_path_check_fails(self, tmp_path, monkeypatch):
+        (tmp_path / "recipes" / "data").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path)
+
+        with pytest.raises(RecipeValidationError, match="does not exist: data"):
+            public_api.generate(_relative_path_recipe(), output_format="script")
+
+        assert list(tmp_path.glob("*.py")) == []
+
+
+_INPUTS_RECIPE = """\
+recipe: {name: with_inputs, version: "1.0", schema_version: "1"}
+inputs:
+  a: {type: int}
+  b: {type: int, default: 2}
+  tag: {type: str, default: run}
+  top: {type: float, required: false}
+steps:
+  - id: total
+    op: custom
+    params:
+      a: ${inputs.a}
+      b: ${inputs.b}
+      label: "${inputs.tag}_${inputs.b}"
+      listed: ["${inputs.b}"]
+      window: [0, "${inputs.top}", ["${inputs.b}", "x_${inputs.b}"]]
+    custom_spec:
+      description: Add two numbers.
+      callable_path: _stage9_helpers.add
+      params:
+        a: {type: int}
+        b: {type: int}
+        label: {type: str}
+        listed: {type: list}
+        window: {type: list}
+      outputs: {out: {type: int}}
+      output_map: {out: __return__}
+      dependency: {name: pytest, version: ">=7.0", source: pypi}
+"""
+
+
+_WINDOWS_RECIPE = """\
+recipe: {name: with_windows, version: "1.0", schema_version: "1"}
+inputs:
+  start: {type: str, default: "14:54"}
+  end: {type: str, default: "15:06"}
+steps:
+  - id: plan
+    op: custom
+    params:
+      windows:
+        - {start: "${inputs.start}", end: "${inputs.end}", note: "to ${inputs.end}"}
+    custom_spec:
+      description: Pass the windows on.
+      callable_path: _stage9_helpers.windows_of
+      params:
+        windows: {type: list}
+      outputs: {planned: {type: list}}
+      output_map: {planned: __return__}
+      dependency: {name: pytest, version: ">=7.0", source: pypi}
+  - id: whole
+    op: custom
+    params:
+      value: {first: "${inputs.start}", nested: {last: "${inputs.end}"}}
+    custom_spec:
+      description: Pass the window on.
+      callable_path: _stage9_helpers.record
+      params:
+        value: {type: dict}
+      outputs: {span: {type: dict}}
+      output_map: {span: __return__}
+      dependency: {name: pytest, version: ">=7.0", source: pypi}
+"""
+
+_NONFINITE_RECIPE = """\
+recipe: {name: with_nan, version: "1.0", schema_version: "1"}
+inputs:
+  gain: {type: float, default: .nan}
+  levels: {type: list, default: [1.5, .inf]}
+  day: {type: str, default: 2024-11-06}
+steps:
+  - id: keep
+    op: custom
+    params:
+      value:
+        fill: .nan
+        limits: [.inf, -.inf, 1.5]
+        since: 2024-11-07
+        gain: ${inputs.gain}
+        levels: ${inputs.levels}
+        day: ${inputs.day}
+    custom_spec:
+      description: Keep a value.
+      callable_path: _stage9_helpers.record
+      params:
+        value: {type: dict}
+      outputs: {kept: {type: dict}}
+      output_map: {kept: __return__}
+      dependency: {name: pytest, version: ">=7.0", source: pypi}
+  - id: scaled
+    op: custom
+    params:
+      x: 2.0
+      factor: -.inf
+    custom_spec:
+      description: Multiply by a factor.
+      callable_path: _stage9_helpers.scale
+      params:
+        x: {type: float}
+        factor: {type: float}
+      outputs: {floor: {type: float}}
+      output_map: {floor: __return__}
+      dependency: {name: pytest, version: ">=7.0", source: pypi}
+"""
+
+
+class TestGenerateInputValues:
+    def test_input_references_inside_a_dict_are_the_input_names(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path, _WINDOWS_RECIPE)
+        out = tmp_path / "out.py"
+        public_api.generate(
+            recipe_path,
+            output=out,
+            output_format="script",
+            include_tracker=False,
+            include_provenance=False,
+        )
+        text = out.read_text(encoding="utf-8")
+
+        assert (
+            "windows=[{'start': start, 'end': end, 'note': 'to 15:06'}]" in text
+        )
+        assert "value={'first': start, 'nested': {'last': end}}" in text
+        namespace: dict = {}
+        exec(text.replace("end = '15:06'", "end = '16:00'"), namespace)
+        assert namespace["planned"] == [
+            {"start": "14:54", "end": "16:00", "note": "to 15:06"}
+        ]
+        assert namespace["span"] == {"first": "14:54", "nested": {"last": "16:00"}}
+
+    @pytest.mark.parametrize("cache_aware", [False, True])
+    def test_nan_infinity_and_dates_are_written_so_they_evaluate(
+        self, tmp_path, monkeypatch, cache_aware
+    ):
+        recipe_path = _write_recipe(tmp_path, _NONFINITE_RECIPE)
+        out = tmp_path / "out.py"
+        public_api.generate(
+            recipe_path,
+            output=out,
+            output_format="script",
+            include_tracker=False,
+            include_provenance=False,
+            cache_aware=cache_aware,
+        )
+        text = out.read_text(encoding="utf-8")
+
+        assert "\n\n\nimport datetime\nfrom _stage9_helpers import record\n" in text
+        assert "gain = float('nan')  # float\n" in text
+        assert "levels = [1.5, float('inf')]  # list\n" in text
+        assert "day = datetime.date(2024, 11, 6)  # str\n" in text
+        assert "_scaled__factor = float('-inf')\n" in text
+        monkeypatch.chdir(tmp_path)
+        namespace: dict = {}
+        exec(text, namespace)
+        kept = namespace["kept"]
+        assert math.isnan(kept["fill"]) and math.isnan(kept["gain"])
+        assert kept["limits"] == [math.inf, -math.inf, 1.5]
+        assert kept["levels"] == [1.5, math.inf]
+        assert namespace["floor"] == -math.inf
+        assert kept["since"] == datetime.date(2024, 11, 7)
+        assert kept["day"] == datetime.date(2024, 11, 6)
+
+    @pytest.mark.parametrize(
+        "value",
+        [3, 1.5, -0.0, "a'b", None, True, [1, [2.5, "x"]], (), (1,), (1, [2]),
+         {"a": [1, {"b": None}], "c": {}}, {1: (2,)}, datetime.date(2024, 11, 6)],
+    )
+    def test_a_finite_value_is_written_as_its_repr(self, value):
+        assert _literal(value) == repr(value)
+
+    def test_nan_and_infinity_are_written_as_float_calls_at_any_depth(self):
+        value = {"a": [float("nan"), (float("inf"),)], "b": float("-inf")}
+
+        text = _literal(value)
+
+        assert text == "{'a': [float('nan'), (float('inf'),)], 'b': float('-inf')}"
+        assert repr(eval(text)) == repr(value)
+
+    def test_datetime_is_imported_only_where_a_value_needs_it(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path, _INPUTS_RECIPE)
+        out = tmp_path / "out.ipynb"
+
+        public_api.generate(recipe_path, output=out, inputs={"a": 40})
+
+        assert "datetime" not in _combined_code_sources(out)
+
+    def test_the_inputs_cell_holds_the_values_and_steps_refer_to_it(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path, _INPUTS_RECIPE)
+        out = tmp_path / "out.py"
+
+        public_api.generate(
+            recipe_path, output=out, output_format="script", inputs={"a": 40}
+        )
+
+        text = out.read_text(encoding="utf-8")
+        assert "a = 40  # int\nb = 2  # int\ntag = 'run'  # str" in text
+        assert "_total__a = a\n" in text
+        assert "_total__b = b\n" in text
+        assert '_total__label = f"{tag}_{b}"\n' in text
+        assert "_total__listed = [b]\n" in text
+        assert "window=[0, top, [b, 'x_2']]," in text
+
+    def test_an_input_without_a_value_is_a_todo_or_optional(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path, _INPUTS_RECIPE)
+        out = tmp_path / "out.py"
+
+        public_api.generate(recipe_path, output=out, output_format="script")
+
+        text = out.read_text(encoding="utf-8")
+        assert "a = None  # TODO: set this value  # int" in text
+        assert "top = None  # optional  # float" in text
+
+    def test_editing_the_inputs_cell_takes_effect(self, tmp_path):
+        text = _INPUTS_RECIPE
+        for line in (
+            '      label: "${inputs.tag}_${inputs.b}"\n',
+            '      listed: ["${inputs.b}"]\n',
+            '      window: [0, "${inputs.top}", ["${inputs.b}", "x_${inputs.b}"]]\n',
+            "        label: {type: str}\n",
+            "        listed: {type: list}\n",
+            "        window: {type: list}\n",
+        ):
+            text = text.replace(line, "")
+        recipe_path = _write_recipe(tmp_path, text)
+        out = tmp_path / "out.py"
+        public_api.generate(
+            recipe_path,
+            output=out,
+            output_format="script",
+            inputs={"a": 40},
+            include_tracker=False,
+            include_provenance=False,
+        )
+        text = out.read_text(encoding="utf-8")
+        namespace: dict = {}
+
+        exec(text.replace("a = 40  # int", "a = 10  # int"), namespace)
+
+        assert namespace["out"] == 12
+
+    def test_a_recipe_object_defaults_under_base_dir(self, tmp_path):
+        recipe = _relative_path_recipe()
+
+        notebook = public_api.generate_targets(recipe, base_dir=tmp_path)
+        script = public_api.generate_targets(
+            recipe, output_format="script", base_dir=tmp_path
+        )
+        nowhere = public_api.generate_targets(recipe)
+
+        assert notebook == [tmp_path / "stage9_pipeline.ipynb"]
+        assert script == [tmp_path / "stage9_pipeline.py"]
+        assert nowhere == [Path("stage9_pipeline.ipynb")]
+
+    def test_a_recipe_file_defaults_beside_it(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path, FOUR_STEP_RECIPE)
+        elsewhere = tmp_path / "elsewhere"
+
+        found = public_api.generate_targets(
+            recipe_path, output_format="script", base_dir=elsewhere
+        )
+
+        assert found == [tmp_path / "simple_ek60_pipeline.py"]
+
+    def test_an_output_is_the_one_target(self, tmp_path):
+        out = tmp_path / "named.ipynb"
+
+        found = public_api.generate_targets(_relative_path_recipe(), output=out)
+
+        assert found == [out]
+        assert not out.exists()
+
+    def test_the_target_is_the_file_written(self, tmp_path):
+        (tmp_path / "data").mkdir()
+        recipe = _relative_path_recipe()
+
+        targets = public_api.generate_targets(recipe, base_dir=tmp_path)
+        written = public_api.generate(recipe, base_dir=tmp_path)
+
+        assert targets == [written]
+        assert sorted(tmp_path.glob("*.ipynb")) == targets
+
+    def test_the_output_is_the_file_or_the_flow_folder(self, tmp_path):
+        recipe = _relative_path_recipe()
+
+        script = public_api.generate_output(
+            recipe, output_format="script", base_dir=tmp_path
+        )
+        flow = public_api.generate_output(
+            recipe, output_format="echodataflow", base_dir=tmp_path
+        )
+
+        assert script == tmp_path / "stage9_pipeline.py"
+        assert flow == tmp_path / "echodataflow_out" / "stage9_pipeline"
+        assert public_api.generate_targets(
+            recipe, output_format="echodataflow", base_dir=tmp_path
+        )[0].parent == flow
+
+    @pytest.mark.parametrize(
+        ("output_format", "name", "message"),
+        [
+            ("echodataflow", "flow.py", "echodataflow export is a folder"),
+            ("echodataflow", "taken", "'taken' is a file"),
+            ("script", "taken/out.py", "'taken' is a file, so the output"),
+            ("notebook", "room.ipynb", "is a folder; a file goes there"),
+        ],
+    )
+    def test_an_output_path_of_the_wrong_kind_is_refused(
+        self, tmp_path, output_format, name, message
+    ):
+        (tmp_path / "taken").write_text("mine", encoding="utf-8")
+        (tmp_path / "room.ipynb").mkdir()
+        recipe = _relative_path_recipe()
+        (tmp_path / "data").mkdir()
+
+        with pytest.raises(OutputPathError, match=message):
+            public_api.generate_targets(
+                recipe, output=tmp_path / name, output_format=output_format
+            )
+        with pytest.raises(OutputPathError, match=message):
+            public_api.generate(
+                recipe,
+                output=tmp_path / name,
+                output_format=output_format,
+                base_dir=tmp_path,
+                overwrite=True,
+            )
+        assert (tmp_path / "taken").read_text(encoding="utf-8") == "mine"
+        assert not (tmp_path / "flow.py").exists()
+
+    def test_an_unknown_format_is_refused(self, tmp_path):
+        with pytest.raises(ValueError, match="Unknown output format"):
+            public_api.generate_targets(_relative_path_recipe(), output_format="pdf")
+
+    @pytest.mark.parametrize(
+        ("output_format", "name"),
+        [("notebook", "out.ipynb"), ("script", "out.py"), ("echodataflow", "flow")],
+    )
+    def test_missing_folders_above_the_output_are_made(
+        self, tmp_path, output_format, name
+    ):
+        (tmp_path / "data").mkdir()
+        recipe = _relative_path_recipe()
+        output = tmp_path / "new" / "deeper" / name
+
+        public_api.generate(
+            recipe, output=output, output_format=output_format, base_dir=tmp_path
+        )
+
+        targets = public_api.generate_targets(
+            recipe, output=output, output_format=output_format
+        )
+        assert len(targets) in (1, 6)
+        assert all(target.is_file() for target in targets)

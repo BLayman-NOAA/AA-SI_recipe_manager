@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from aa_recipe_manager.executor.runtime_context import get_execution_context
+from aa_recipe_manager.resolver.params import effective_inputs
 from aa_recipe_manager.storage import StorageLocation, is_remote_url
 
 if TYPE_CHECKING:
@@ -66,6 +67,13 @@ _LEGACY_CACHE_DIRS = (
     "images",
     "other",
 )
+
+#: Root folder of the instance time span index (see ``executor/spans.py``).
+_SPAN_INDEX_DIR = "_span_index"
+
+#: Note left at an entry's address naming the hash an alias records it at
+#: (see :meth:`CheckpointManager.write_alias`).
+ALIASED_FILENAME = "aliased.json"
 
 
 #: Number of leading hex chars of the step hash used for the on-disk/GCS
@@ -140,24 +148,106 @@ def _referenced_pipeline_inputs(node: DAGNode) -> set[str]:
     cache hash without dragging in unrelated inputs.
     """
     names: set[str] = set()
-
-    def scan(value: Any) -> None:
-        if isinstance(value, str):
-            names.update(_INPUT_REF.findall(value))
-        elif isinstance(value, (list, tuple)):
-            for item in value:
-                scan(item)
-        elif isinstance(value, dict):
-            for item in value.values():
-                scan(item)
-
-    for value in node.step.inputs.values():
-        scan(value)
-    for value in node.step.params.values():
-        scan(value)
-    for value in node.resolved_params.values():
-        scan(value)
+    for values in (node.step.inputs, node.step.params, node.resolved_params):
+        _scan_input_refs(list(values.values()), names)
     return names
+
+
+def _scan_input_refs(value: Any, names: set[str]) -> None:
+    """Add the ``${inputs.x}`` names found anywhere in ``value`` to ``names``."""
+    if isinstance(value, str):
+        names.update(_INPUT_REF.findall(value))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _scan_input_refs(item, names)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _scan_input_refs(item, names)
+
+
+def _recorded_inputs(
+    node: DAGNode, effective: dict[str, Any], fingerprinted: Collection[str]
+) -> dict[str, Any]:
+    """The pipeline input values a step's fingerprint records.
+
+    Args:
+        node: The step's DAG node.
+        effective: The value in use for each input the step references.
+        fingerprinted: The inputs read through a fingerprinted declaration.
+
+    Returns:
+        The value for an input the step's wiring references, one a resolved
+        param still names (a DAG built without the run's inputs), or a
+        fingerprinted one that is set; ``None`` for the rest, whose values
+        the resolved params hold.
+    """
+    by_value: set[str] = set()
+    _scan_input_refs(list(node.step.inputs.values()), by_value)
+    _scan_input_refs(list(node.resolved_params.values()), by_value)
+    return {
+        name: value
+        if name in by_value or (name in fingerprinted and value is not None)
+        else None
+        for name, value in effective.items()
+    }
+
+
+def _reads_unpassed_default(
+    node: DAGNode,
+    pipeline_inputs: Mapping[str, Any],
+    input_declarations: Mapping[str, Any],
+) -> bool:
+    """Whether a step's wiring takes a default the earlier hash rule missed.
+
+    True when the step's wiring reads a declared default the run did not
+    pass. Under the earlier rule such wiring got no value, so no entry saved
+    then holds what the step computes now. Only wiring is checked: the value
+    of a default a param reads was in the earlier hash too, through the
+    resolved param, so its earlier entry is still used. The contents of a
+    fingerprinted folder left at its default are a separate question (see
+    :func:`_default_folder_unseen`).
+    """
+    wiring: set[str] = set()
+    _scan_input_refs(list(node.step.inputs.values()), wiring)
+    return any(
+        name not in pipeline_inputs
+        and getattr(input_declarations.get(name), "default", None) is not None
+        for name in wiring
+    )
+
+
+def _default_folder_unseen(
+    node: DAGNode,
+    fingerprint: Mapping[str, Any],
+    pipeline_inputs: Mapping[str, Any],
+    input_declarations: Mapping[str, Any],
+) -> bool:
+    """Whether a step reads a default folder the earlier hash rule never listed.
+
+    Under the earlier rule a fingerprinted input the run did not pass had no
+    value, so the folder its default names was not listed, and an entry saved
+    then may hold the result of other contents than the current hash records.
+    True when the step references such an input, unless one of its own
+    fingerprinted params holds the same path with the same listing, which
+    put the contents in the earlier hash as well.
+
+    Args:
+        node: The step's DAG node.
+        fingerprint: The step's fingerprint under the current rule.
+        pipeline_inputs: The input values the run passed.
+        input_declarations: The recipe's input declarations.
+    """
+    seen = [
+        (str(node.resolved_params.get(name)), listing)
+        for name, listing in fingerprint["param_paths"].items()
+    ]
+    for name, listing in fingerprint["pipeline_input_paths"].items():
+        default = getattr(input_declarations.get(name), "default", None)
+        if name in pipeline_inputs or default is None:
+            continue
+        if (str(default), listing) not in seen:
+            return True
+    return False
 
 
 def _info_checksum(info: dict[str, Any]) -> list[str] | None:
@@ -374,15 +464,17 @@ def _cached_path_fingerprint(
     mode: str,
     cache: MutableMapping[tuple[str, str], Any] | None,
     base_dir: str | Path | None = None,
+    memo: MutableMapping[tuple[str, str], Any] | None = None,
 ) -> dict[str, Any] | None:
     """:func:`_path_fingerprint`, memoized in ``cache`` when one is given.
 
     The cache is keyed by the path as read, so a relative path under two base
     directories gives two entries. A ``missing`` or ``remote-unverified``
     result is returned but not kept: the path may appear, or a transient
-    remote error clear, before the next call.
+    remote error clear, before the next call. ``memo`` keeps every result,
+    those two included, for the length of one hashing pass.
     """
-    if cache is None:
+    if cache is None and memo is None:
         return _path_fingerprint(value, storage_options, mode=mode, base_dir=base_dir)
     effective = str(value)
     if (
@@ -393,13 +485,16 @@ def _cached_path_fingerprint(
     ):
         effective = str(Path(base_dir) / value)
     key = (effective, mode)
-    if key in cache:
-        return cache[key]
+    for kept in (memo, cache):
+        if kept is not None and key in kept:
+            return kept[key]
     fingerprint = _path_fingerprint(
         value, storage_options, mode=mode, base_dir=base_dir
     )
+    if memo is not None:
+        memo[key] = fingerprint
     kind = fingerprint.get("kind") if isinstance(fingerprint, dict) else None
-    if kind not in ("missing", "remote-unverified"):
+    if cache is not None and kind not in ("missing", "remote-unverified"):
         cache[key] = fingerprint
     return fingerprint
 
@@ -411,6 +506,9 @@ def _step_fingerprint(
     storage_options: dict[str, Any] | None = None,
     path_fingerprint_cache: MutableMapping[tuple[str, str], Any] | None = None,
     base_dir: str | Path | None = None,
+    *,
+    legacy: bool = False,
+    memo: MutableMapping[tuple[str, str], Any] | None = None,
 ) -> dict[str, Any]:
     """Content fingerprint of a single step's definition.
 
@@ -423,12 +521,26 @@ def _step_fingerprint(
     hashes in :func:`compute_step_fingerprints`. Relative local paths are read
     under ``base_dir`` (default: the working directory); the hash does not
     depend on which.
+
+    A pipeline input counts by the value the step uses, whether a run passed
+    it or the recipe's default supplied it, so the same values give the same
+    hash wherever they were set. An input a param references is recorded as
+    ``None``, since the resolved param already holds its value; one the
+    step's wiring references is recorded by value. ``legacy`` gives the
+    earlier rule instead, which recorded only the values a run passed, so
+    entries saved under it can still be found. ``memo`` keeps every path
+    fingerprint of one hashing pass (see :func:`_cached_path_fingerprint`).
     """
     step = node.step
     impl = node.implementation
     custom = step.custom_spec
     referenced = _referenced_pipeline_inputs(node)
-    resolved_inputs = {name: pipeline_inputs.get(name) for name in sorted(referenced)}
+    values = (
+        pipeline_inputs
+        if legacy
+        else effective_inputs(input_declarations, pipeline_inputs)
+    )
+    resolved_inputs = {name: values.get(name) for name in sorted(referenced)}
 
     # Fingerprinted path inputs/params fold a location-independent listing into
     # the hash and, so the folder *location* never enters the key, have their
@@ -440,7 +552,7 @@ def _step_fingerprint(
         if fp_mode != "off":
             value = resolved_inputs[name]
             pipeline_input_paths[name] = _cached_path_fingerprint(
-                value, storage_options, fp_mode, path_fingerprint_cache, base_dir
+                value, storage_options, fp_mode, path_fingerprint_cache, base_dir, memo
             )
             if isinstance(value, (str, Path)):
                 fingerprinted_paths.add(str(value))
@@ -450,7 +562,7 @@ def _step_fingerprint(
         if fp_mode != "off":
             value = node.resolved_params.get(name)
             param_paths[name] = _cached_path_fingerprint(
-                value, storage_options, fp_mode, path_fingerprint_cache, base_dir
+                value, storage_options, fp_mode, path_fingerprint_cache, base_dir, memo
             )
             if isinstance(value, (str, Path)):
                 fingerprinted_paths.add(str(value))
@@ -481,7 +593,12 @@ def _step_fingerprint(
         "param_map": impl.param_map if impl is not None else None,
         "output_map": impl.output_map if impl is not None else None,
         "custom_spec": custom_dump,
-        "pipeline_inputs": _scrub_paths(resolved_inputs, fingerprinted_paths),
+        "pipeline_inputs": _scrub_paths(
+            resolved_inputs
+            if legacy
+            else _recorded_inputs(node, resolved_inputs, pipeline_input_paths),
+            fingerprinted_paths,
+        ),
         "pipeline_input_paths": pipeline_input_paths,
         "param_paths": param_paths,
     }
@@ -513,6 +630,13 @@ class StepFingerprints:
 
     hashes: dict[str, str]
     payloads: dict[str, dict[str, Any]]
+    #: The hash each step had under the earlier pipeline input rule, for the
+    #: steps where it differs. Entries saved before the rule changed sit at
+    #: these addresses (see :func:`_step_fingerprint`). A step that reads a
+    #: default the earlier rule did not account for (see
+    #: :func:`_reads_unpassed_default` and :func:`_default_folder_unseen`),
+    #: and every step after it, has none.
+    legacy_hashes: dict[str, str] = field(default_factory=dict)
 
 
 def compute_step_fingerprints(
@@ -549,11 +673,22 @@ def compute_step_fingerprints(
     hints = dag.recipe.execution
     epoch = hints.cache_epoch if hints is not None else None
     upstream = _step_upstream(dag)
+    # Both rules read the same paths; fingerprint each one once.
+    memo: dict[tuple[str, str], Any] = {}
     hashes: dict[str, str] = {}
+    legacy: dict[str, str] = {}
     payloads: dict[str, dict[str, Any]] = {}
+
+    def payload(fingerprint: dict[str, Any], parent_hashes: list[str]) -> bytes:
+        return json.dumps(
+            {"fingerprint": fingerprint, "parents": parent_hashes, "epoch": epoch},
+            sort_keys=True,
+            default=str,
+        ).encode("utf-8")
+
     for step_id in dag.topological_order:
         node = dag.nodes[step_id]
-        fingerprint = _step_fingerprint(
+        args = (
             node,
             pipeline_inputs,
             input_declarations,
@@ -561,16 +696,41 @@ def compute_step_fingerprints(
             path_fingerprint_cache,
             base_dir,
         )
+        fingerprint = _step_fingerprint(*args, memo=memo)
         parents = sorted(p for p in upstream.get(step_id, set()) if p in hashes)
-        parent_hashes = [hashes[p] for p in parents]
-        payload_bytes = json.dumps(
-            {"fingerprint": fingerprint, "parents": parent_hashes, "epoch": epoch},
-            sort_keys=True,
-            default=str,
-        ).encode("utf-8")
+        payload_bytes = payload(fingerprint, [hashes[p] for p in parents])
         hashes[step_id] = hashlib.sha256(payload_bytes).hexdigest()
         payloads[step_id] = json.loads(payload_bytes.decode("utf-8"))
-    return StepFingerprints(hashes=hashes, payloads=payloads)
+        # A step that uses a default the earlier rule missed, as a value or
+        # as a folder's contents, and every step after it, has no earlier
+        # entry to fall back on.
+        if (
+            any(p not in legacy for p in parents)
+            or _reads_unpassed_default(node, pipeline_inputs, input_declarations)
+            or _default_folder_unseen(
+                node, fingerprint, pipeline_inputs, input_declarations
+            )
+        ):
+            continue
+        # The rules differ only for a step that references a pipeline input,
+        # and for the steps after one.
+        earlier = (
+            _step_fingerprint(*args, legacy=True, memo=memo)
+            if fingerprint["pipeline_inputs"]
+            else fingerprint
+        )
+        legacy[step_id] = hashlib.sha256(
+            payload(earlier, [legacy[p] for p in parents])
+        ).hexdigest()
+    return StepFingerprints(
+        hashes=hashes,
+        payloads=payloads,
+        legacy_hashes={
+            step_id: value
+            for step_id, value in legacy.items()
+            if value != hashes[step_id]
+        },
+    )
 
 
 def compute_step_hashes(
@@ -1284,15 +1444,19 @@ def _checkpoint_output_category(
     value: Any,
     preferred_format: str,
 ) -> str:
-    """Return the output subdirectory for a checkpointed value."""
+    """Return the output subdirectory for a checkpointed value.
+
+    A JSON-safe value is answered first, without importing xarray.
+    """
+    if _is_json_safe(value):
+        return JSON_DATA_DIR
+
     import xarray as xr
 
     if _is_echodata(value):
         return ZARR_DATA_DIR if preferred_format == "zarr" else OTHER_DATA_DIR
     if isinstance(value, (xr.DataArray, xr.Dataset, xr.DataTree)):
         return ZARR_DATA_DIR if preferred_format == "zarr" else OTHER_DATA_DIR
-    if _is_json_safe(value):
-        return JSON_DATA_DIR
     return OTHER_DATA_DIR
 
 
@@ -1311,15 +1475,19 @@ def _would_pickle(value: Any, preferred_format: str) -> bool:
 
     Mirrors the serialization dispatch without writing anything, so the
     tiered store can reject pickle-ineligible values *before* any artifact
-    lands in the shared survey tier.
+    lands in the shared survey tier. A JSON-safe value is answered first,
+    without importing xarray.
     """
+    if _is_json_safe(value):
+        return False
+
     import xarray as xr
 
     if _is_echodata(value) or isinstance(
         value, (xr.DataArray, xr.Dataset, xr.DataTree)
     ):
         return preferred_format == "pickle"
-    return not _is_json_safe(value)
+    return True
 
 
 def _write_pickle(target: StorageLocation, value: Any) -> None:
@@ -1626,16 +1794,27 @@ def _serialize_output(
     the chosen format appends its extension.
 
     Dispatch order:
-    1. EchoData  → echodata_zarr (default) / echodata_netcdf / pickle
-    2. xr.DataArray → zarr_da / netcdf_da / pickle  (wrapped in single-var Dataset)
-    3. xr.Dataset   → zarr / netcdf / pickle
-    4. JSON-safe    → json  (always, regardless of preferred_format)
+    1. JSON-safe    → json  (always, regardless of preferred_format)
+    2. EchoData  → echodata_zarr (default) / echodata_netcdf / pickle
+    3. xr.DataArray → zarr_da / netcdf_da / pickle  (wrapped in single-var Dataset)
+    4. xr.Dataset   → zarr / netcdf / pickle
     5. fallback     → pickle
+
+    No JSON-safe value is one of the other kinds, and it is written without
+    importing xarray.
     """
-    import xarray as xr
 
     def _target(suffix: str) -> StorageLocation:
         return base.parent / f"{base.name}{suffix}"
+
+    if _is_json_safe(value):
+        target = _target(".json")
+        if target.is_local:
+            _remove_existing_output(target.as_local_path())
+        target.write_text(json.dumps(value, indent=2, default=str))
+        return target, "json"
+
+    import xarray as xr
 
     # xarray/zarr reject an *empty* storage_options dict ("provided but unused");
     # pass None in that case. echopype's to_zarr takes a dict (default {}).
@@ -1835,13 +2014,6 @@ def _serialize_output(
         _write_zarr(target, _write_ds_local, _write_ds_remote, stage)
         return target, "zarr"
 
-    if _is_json_safe(value):
-        target = _target(".json")
-        if target.is_local:
-            _remove_existing_output(target.as_local_path())
-        target.write_text(json.dumps(value, indent=2, default=str))
-        return target, "json"
-
     target = _target(".pkl")
     _write_pickle(target, value)
     return target, "pickle"
@@ -1944,7 +2116,9 @@ class _StepCacheMeta:
 
     step_id: str
     step_hash: str
-    outputs: dict[str, dict[str, str]]  # out_name -> {"path": str, "format": str}
+    #: out_name -> {"path": str, "format": str}, with "null": True added for
+    #: an output saved as None.
+    outputs: dict[str, dict[str, Any]]
     marker: bool = False
     schema_version: int = CACHE_META_SCHEMA_VERSION
     run_id: str | None = None
@@ -1971,6 +2145,10 @@ class _StepCacheMeta:
     #: — can recover what raw files produced it. ``None`` on entries written
     #: before the list was known (e.g. the reader's own entry).
     raw_inputs: dict[str, Any] | None = None
+    #: Set on an alias: a sidecar whose outputs are the artifacts of the entry
+    #: at this hash, saved under the earlier pipeline input rule (see
+    #: :meth:`CheckpointManager.write_alias`).
+    earlier_hash: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> _StepCacheMeta:
@@ -1993,10 +2171,11 @@ class _StepCacheMeta:
             instance_index=data.get("instance_index"),
             instance_discriminator=data.get("instance_discriminator"),
             raw_inputs=data.get("raw_inputs"),
+            earlier_hash=data.get("earlier_hash"),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "schema_version": self.schema_version,
             "step_id": self.step_id,
             "step_hash": self.step_hash,
@@ -2012,6 +2191,9 @@ class _StepCacheMeta:
             "instance_discriminator": self.instance_discriminator,
             "raw_inputs": self.raw_inputs,
         }
+        if self.earlier_hash is not None:
+            data["earlier_hash"] = self.earlier_hash
+        return data
 
 
 class CheckpointManager:
@@ -2085,6 +2267,15 @@ class CheckpointManager:
         step_dir, key = entry_dir_parts(step_id, step_hash)
         return self.location / step_dir / key
 
+    @property
+    def hashes(self) -> dict[str, str]:
+        """The hash each step's entry is addressed by, by step id."""
+        return dict(self._hashes)
+
+    def use_hash(self, step_id: str, step_hash: str) -> None:
+        """Address ``step_id``'s entry by ``step_hash`` from now on."""
+        self._hashes[step_id] = step_hash
+
     def _require_hash(self, step_id: str) -> str:
         step_hash = self._hashes.get(step_id)
         if not step_hash:
@@ -2145,18 +2336,41 @@ class CheckpointManager:
     # -- reads --------------------------------------------------------------
 
     def has_checkpoint(self, step_id: str, *, instance_hash: str | None = None) -> bool:
+        return self._checkpoint_meta(step_id, instance_hash) is not None
+
+    def _checkpoint_meta(
+        self, step_id: str, instance_hash: str | None = None
+    ) -> _StepCacheMeta | None:
+        """The sidecar of the step's checkpoint, None unless it is complete."""
         expected = instance_hash or self._hashes.get(step_id)
         meta = self._read_meta(step_id, expected)
         if meta is None or meta.marker:
-            return False
+            return None
         # The entry was found *at* the hash address; the sidecar comparison
         # stays as a corruption guard.
         if expected is None or meta.step_hash != expected:
-            return False
+            return None
         for entry in meta.outputs.values():
             if not self._artifact_location(meta, entry["path"]).exists():
-                return False
-        return True
+                return None
+        return meta
+
+    def saved_as_none(
+        self, step_id: str, *, instance_hash: str | None = None
+    ) -> bool | None:
+        """Whether the step's checkpoint holds None for every output.
+
+        Returns:
+            None when there is no checkpoint. False when an output holds a
+            value, and for an entry saved before sidecars recorded which
+            outputs are None, since it cannot show what it holds.
+        """
+        meta = self._checkpoint_meta(step_id, instance_hash)
+        if meta is None:
+            return None
+        return bool(meta.outputs) and all(
+            entry.get("null") is True for entry in meta.outputs.values()
+        )
 
     def has_marker(self, step_id: str) -> bool:
         """Return True when a hash-matching *side-effect* marker exists.
@@ -2273,7 +2487,7 @@ class CheckpointManager:
         self,
         step_id: str,
         step_hash: str,
-        outputs: dict[str, dict[str, str]],
+        outputs: dict[str, dict[str, Any]],
         *,
         marker: bool = False,
         artifacts: list[str] | None = None,
@@ -2301,6 +2515,81 @@ class CheckpointManager:
         entry_dir = self._entry_dir(meta.step_id, meta.step_hash)
         entry_dir.mkdir()
         (entry_dir / META_FILENAME).write_text(json.dumps(meta.to_dict(), indent=2))
+
+    def write_alias(
+        self, meta: _StepCacheMeta, step_hash: str, source: CheckpointManager
+    ) -> bool:
+        """Record an entry ``source`` holds under another hash at ``step_hash``.
+
+        Writes only a sidecar, here, whose outputs are the absolute locations
+        of the entry's artifacts, so the entry is found at ``step_hash`` from
+        now on. Its artifacts list, raw inputs, provenance reference and
+        instance fields are the entry's; ``earlier_hash`` names the entry. A
+        marker gets a marker. Once the entry's artifacts are gone the alias is
+        a miss, as any entry with missing artifacts is. A note at the entry's
+        address in this root then names ``step_hash`` (:meth:`aliased_to`).
+
+        Args:
+            meta: The entry's sidecar, as ``source.read_meta`` returns it.
+            step_hash: The hash to record it at, an instance hash for one
+                instance of a fanned out step.
+            source: The manager whose root holds the entry.
+
+        Returns:
+            False, writing nothing, when an artifact of the entry is missing.
+        """
+        outputs = {}
+        for name, entry in meta.outputs.items():
+            location = source._artifact_location(meta, entry["path"])
+            if not location.exists():
+                return False
+            path = str(location)
+            if location.is_local:
+                path = Path(path).absolute().as_posix()
+            outputs[name] = {**entry, "path": path}
+        alias = self._build_meta(
+            meta.step_id,
+            step_hash,
+            outputs,
+            marker=meta.marker,
+            artifacts=meta.artifacts,
+            instance_index=meta.instance_index,
+            instance_discriminator=meta.instance_discriminator,
+            raw_inputs=meta.raw_inputs,
+        )
+        alias.provenance_ref = meta.provenance_ref
+        alias.earlier_hash = meta.step_hash
+        self._write_meta(alias)
+        note = self._entry_dir(meta.step_id, meta.step_hash)
+        note.mkdir()
+        (note / ALIASED_FILENAME).write_text(json.dumps({"step_hash": step_hash}))
+        return True
+
+    def _note_only_dirs(self) -> list[StorageLocation]:
+        """Entry folders under this root that hold nothing but an alias note.
+
+        :meth:`write_alias` leaves its note at the address of the entry it
+        records. When that entry is in another root, the note is all this
+        root holds there, and no sidecar marks the folder as an entry.
+        """
+        return [
+            note.parent
+            for note in sorted(
+                self.location.glob(f"*/*/{ALIASED_FILENAME}"), key=str
+            )
+            if [item.name for item in note.parent.listdir()] == [ALIASED_FILENAME]
+        ]
+
+    def aliased_to(self, step_id: str, step_hash: str) -> str | None:
+        """The hash an alias in this root records the entry at ``step_hash`` at.
+
+        None when no alias here was written for it.
+        """
+        loc = self._entry_dir(step_id, step_hash) / ALIASED_FILENAME
+        try:
+            return json.loads(loc.read_text()).get("step_hash")
+        except (OSError, ValueError, AttributeError):
+            return None
 
     def save_marker(
         self,
@@ -2362,7 +2651,7 @@ class CheckpointManager:
         step_hash = instance_hash or self._require_hash(step_id)
         run_key = self.run_id if write_token is None else f"{self.run_id}.{write_token}"
         run_dir = self._entry_dir(step_id, step_hash) / run_key
-        out_meta: dict[str, dict[str, str]] = {}
+        out_meta: dict[str, dict[str, Any]] = {}
         for out_name, value in outputs.items():
             category = _checkpoint_output_category(
                 value, str(self.preferred_format)
@@ -2375,6 +2664,8 @@ class CheckpointManager:
                 "path": f"{run_key}/{category}/{target.name}",
                 "format": fmt,
             }
+            if value is None:
+                out_meta[out_name]["null"] = True
         self._write_meta(
             self._build_meta(
                 step_id,
@@ -2393,6 +2684,7 @@ class CheckpointManager:
         mode: CleanMode = "intermediate",
         *,
         dry_run: bool = False,
+        legacy_hashes: Mapping[str, str] | None = None,
     ) -> list[StorageLocation]:
         """Remove cache entries according to ``mode``; returns removed paths.
 
@@ -2407,19 +2699,28 @@ class CheckpointManager:
                 recipe are protected and kept. Entries from other recipes are
                 untouched.
             ``all``: drop every cache entry under the root, including legacy
-                (v1, step_id-addressed) cache directories. ``checkpoint:
-                always`` marks are **not** protected.
+                (v1, step_id-addressed) cache directories and folders that
+                hold only an alias note. ``checkpoint: always`` marks are
+                **not** protected.
             ``stale``: drop only entries for this DAG's steps whose hash does
                 not match the current per-step hash. Entries whose step ids
                 are unknown to this DAG are kept (they may belong to another
-                recipe sharing the cache root).
+                recipe sharing the cache root). An entry at a step's
+                ``legacy_hashes`` address, saved under the earlier pipeline
+                input rule, still serves the step and is kept too, and so is
+                an entry a kept alias points at (see :meth:`write_alias`). A
+                folder of one of this DAG's steps that holds only an alias
+                note is dropped once no kept alias points at it.
         """
         if not self.location.exists():
             return []
         _terminal, intermediate = classify_steps(dag)
         protected = explicit_checkpoint_steps(dag)
+        legacy = dict(legacy_hashes or {})
         dag_step_ids = set(dag.nodes)
         removed: list[StorageLocation] = []
+        stale: list[tuple[StorageLocation, _StepCacheMeta]] = []
+        aliased: set[tuple[str, str]] = set()
         for meta_loc in self._iter_meta_paths():
             try:
                 data = json.loads(meta_loc.read_text())
@@ -2440,15 +2741,38 @@ class CheckpointManager:
                 # they never match here; keep them rather than nuke valid
                 # instance caches. Use ``all`` / ``intermediate`` to clear them.
                 if meta.instance_index is not None:
+                    if meta.earlier_hash is not None:
+                        aliased.add((step_id, meta.earlier_hash))
                     continue
-                expected = self._hashes.get(step_id)
-                if expected is not None and meta.step_hash == expected:
+                current = (self._hashes.get(step_id), legacy.get(step_id))
+                if meta.step_hash is not None and meta.step_hash in current:
+                    if meta.earlier_hash is not None:
+                        aliased.add((step_id, meta.earlier_hash))
                     continue
+                stale.append((meta_loc, meta))
+                continue
 
             removed.append(meta_loc.parent)  # the whole <step_id>/<hash> entry dir
 
+        removed += [
+            meta_loc.parent
+            for meta_loc, meta in stale
+            if (meta.step_id, meta.step_hash) not in aliased
+        ]
+
+        if mode != "intermediate":
+            kept = {entry_dir_parts(*alias) for alias in aliased}
+            step_dirs = {_sanitize_component(step_id) for step_id in dag_step_ids}
+            for note_dir in self._note_only_dirs():
+                address = (note_dir.parent.name, note_dir.name)
+                if mode == "all" or (
+                    address[0] in step_dirs and address not in kept
+                ):
+                    removed.append(note_dir)
+
         if mode == "all":
-            for legacy_dir in _LEGACY_CACHE_DIRS:
+            # The span index describes entries that are going too.
+            for legacy_dir in (*_LEGACY_CACHE_DIRS, _SPAN_INDEX_DIR):
                 loc = self.location / legacy_dir
                 if loc.exists():
                     removed.append(loc)
@@ -2461,7 +2785,7 @@ class CheckpointManager:
         step_parents = {
             loc.parent
             for loc in removed
-            if loc.name not in _LEGACY_CACHE_DIRS
+            if loc.name not in (*_LEGACY_CACHE_DIRS, _SPAN_INDEX_DIR)
         }
         for loc in removed:
             loc.rm()

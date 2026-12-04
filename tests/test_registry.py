@@ -192,6 +192,7 @@ EXPECTED_BUILTIN_OPS = {
     "rechunk_dataset",
     "crop_range",
     "select_ping_time_range",
+    "smooth_sv",
     "compute_mvbs",
     "add_line_overlay",
     "plot_sv_echogram",
@@ -367,6 +368,14 @@ class TestBuiltinLoader:
             assert impl.callable_path == callable_path
             assert impl.output_map == output_map
 
+        # The warnings port is declared but left out of output_map, which is
+        # part of the step hash; an unmapped port reads the return value's key
+        # of the same name.
+        for op in ("standardize_calibration_files", "build_calibration_mapping"):
+            warnings_port = reg.get_spec(op).outputs["warnings"]
+            assert warnings_port.required is False
+            assert "warnings" not in reg.get_implementation(op).output_map
+
         extract_impl = reg.get_implementation("extract_standardized_cal_params")
         assert extract_impl.callable_path == (
             "aa_si_calibration.calibration.extract_standardized_calibration_parameters"
@@ -461,7 +470,7 @@ class TestBuiltinLoader:
         assert add_depth_impl.output_map == {"ds_Sv": "__return__"}
 
         add_splitbeam_impl = reg.get_implementation("ep_add_splitbeam_angle")
-        assert add_splitbeam_impl.callable_path == "echopype.consolidate.add_splitbeam_angle"
+        assert add_splitbeam_impl.callable_path == "aa_si_utils.utils.add_splitbeam_angle"
         assert add_splitbeam_impl.param_map == {"ds_Sv": "source_Sv"}
         assert add_splitbeam_impl.output_map == {"ds_Sv": "__return__"}
 

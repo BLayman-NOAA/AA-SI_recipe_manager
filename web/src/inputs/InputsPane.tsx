@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
-import { fieldFile, sourceLabel } from '../api/fields';
+import { fieldFile, sourceLabel, sourceTitle } from '../api/fields';
 import type { Graph } from '../api/graph';
 import type { InputField, Problem } from '../api/models';
 import { useCurrentSession, useMutationError, useSetInputs } from '../api/queries';
@@ -29,7 +29,7 @@ interface FieldProps {
 /** The badge of a field whose draft differs from the value and is not applied yet. */
 export function UnappliedBadge() {
   return (
-    <span className="rc-badge" title="Apply sends this change.">
+    <span className="rc-badge rc-badge-pending" title="Apply sends this change.">
       not applied
     </span>
   );
@@ -51,15 +51,18 @@ export function InputControl({ field, edit, error, onEdit, idPrefix }: FieldProp
           {field.name}
         </label>
         {field.type && <span className="rc-badge">{field.type}</span>}
-        <span className={`rc-badge rc-badge-${field.source}`}>{sourceLabel(field.source)}</span>
+        <span className={`rc-badge rc-badge-${field.source}`} title={sourceTitle(field.source)}>
+          {sourceLabel(field.source)}
+        </span>
         {field.required && <span className="rc-badge">required</span>}
-        {reset && <span className="rc-badge">reset on apply</span>}
+        {reset && <span className="rc-badge rc-badge-pending">reset on apply</span>}
         {unapplied && <UnappliedBadge />}
         <span className="rc-spacer" />
         <button
           type="button"
           className="rc-button rc-small"
           disabled={!canReset}
+          title="Back to the saved value"
           onClick={() => onEdit(field.source === 'session' ? { reset: true } : undefined)}
         >
           Reset
@@ -195,7 +198,7 @@ interface DraftActionsProps {
 export function DraftActions({ invalid, changed, count, discard, applying, applyError }: DraftActionsProps) {
   return (
     <>
-      <div className="rc-pane-toolbar">
+      <div className="rc-pane-toolbar rc-form-actions">
         <button type="submit" className="rc-button rc-primary" disabled={invalid || !changed || applying}>
           Apply
         </button>

@@ -142,8 +142,8 @@
     from aa_si_calibration.calibration import generate_standardized_cal_mapping
 
     # Inputs
-    file_time_start = None  # TODO: set this value  # str
-    file_time_end = None  # TODO: set this value  # str
+    file_time_start = None  # optional  # str
+    file_time_end = None  # optional  # str
 
     # initial_setup: Validate the raw files in the input folder, create the
     # calibration output directory if needed, and return the raw file paths and
@@ -175,4 +175,5 @@
     )
     mapping_dict = _result['mapping_dict']
     calibration_dict = _result['calibration_dict']
+    warnings = _result['warnings']
     ```

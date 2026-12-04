@@ -6,9 +6,11 @@ import { App } from '../src/App';
 import { includeChain } from '../src/diagram/locate';
 import { restoredLayer } from '../src/echogram/layers';
 import { useEchogramStore } from '../src/echogram/store';
+import { unsavedNote } from '../src/editing/ExportDialog';
 import { useEditingStore } from '../src/editing/store';
 import { ApiError } from '../src/api/client';
-import { deleteFailureText, deleteSessionMessage } from '../src/shell/commands';
+import { canRevert, hasUnsaved } from '../src/api/models';
+import { deleteFailureText, deleteSessionMessage, revertMessage } from '../src/shell/commands';
 import { buildMenus, itemTooltip, tabMenuItems, type Commands, type MenuState } from '../src/shell/menus';
 
 import { PANES, placementFor } from '../src/shell/panes';
@@ -31,7 +33,14 @@ import { installShortcuts, matchShortcut, type KeyInput } from '../src/shell/sho
 import { useSessionStore } from '../src/state/session';
 import { openTab, useTabs } from '../src/state/tabs';
 import { useView } from '../src/state/view';
-import { apiErrorResponse, editableSession, mockApi, testQueryClient, withSubGraph } from './helpers';
+import {
+  apiErrorResponse,
+  editableSession,
+  mockApi,
+  olderServerSession,
+  testQueryClient,
+  withSubGraph,
+} from './helpers';
 
 const MENUS = ['File', 'Edit', 'Recipe', 'Run', 'View', 'Cache', 'Help'];
 
@@ -59,6 +68,7 @@ function noCommands(): Commands {
     closeSession: noop,
     save: noop,
     saveAs: noop,
+    exportRecipe: noop,
     revert: noop,
     undo: noop,
     redo: noop,
@@ -102,7 +112,16 @@ const STATE: MenuState = {
   theme: 'dark',
   docsUrl: 'https://docs.example.org/',
   run: { canRun: false, canRunSelected: false, canRunStep: false, isActive: false, isCancelling: false },
-  edit: { dirty: false, typing: false, canUndo: false, canRedo: false, undoKind: null, redoKind: null, note: null },
+  edit: {
+    dirty: false,
+    revertable: false,
+    typing: false,
+    canUndo: false,
+    canRedo: false,
+    undoKind: null,
+    redoKind: null,
+    note: null,
+  },
   surveyRegion: true,
   textSize: 1.15,
   echogramSelected: false,
@@ -143,6 +162,7 @@ describe('menu bar', () => {
       'Save',
       'Save As',
       'Revert',
+      'Export',
       'Delete Session',
     ]);
     const byLabel = (label: string) =>
@@ -239,7 +259,7 @@ describe('menu bar', () => {
     ]);
   });
 
-  it('puts the Run Config pane beside Run Settings and toggles it from the View menu', async () => {
+  it('puts the Config pane beside Run Settings and toggles it from the View menu', async () => {
     const user = userEvent.setup();
     expect(placementFor('runConfig', new Set(['inspector']))).toEqual({ reference: 'inspector', direction: 'within' });
     renderApp();
@@ -247,17 +267,17 @@ describe('menu bar', () => {
     const api = useDock.getState().api!;
     expect(api.getPanel('runConfig')!.group.id).toBe(api.getPanel('runSettings')!.group.id);
 
-    // Run Config starts as an inactive tab: the first toggle brings it to the front, the next closes it.
+    // Config starts as an inactive tab: the first toggle brings it to the front, the next closes it.
     await user.click(screen.getByRole('button', { name: 'View' }));
-    const toggle = screen.getByRole('menuitemcheckbox', { name: /^Run Config/ });
+    const toggle = screen.getByRole('menuitemcheckbox', { name: /^Config/ });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     await user.click(toggle);
     expect(api.getPanel('runConfig')!.api.isVisible).toBe(true);
     await user.click(screen.getByRole('button', { name: 'View' }));
-    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Run Config/ }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Config/ }));
     await waitFor(() => expect(useDock.getState().open).not.toContain('runConfig'));
     await user.click(screen.getByRole('button', { name: 'View' }));
-    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Run Config/ }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Config/ }));
     await waitFor(() => expect(useDock.getState().open).toContain('runConfig'));
   });
 
@@ -315,6 +335,19 @@ describe('menu bar', () => {
     expect(useDock.getState().open).not.toContain('echogram');
   });
 
+  it('gives a restored pane its current title, not the one saved with the layout', async () => {
+    const first = renderApp();
+    await waitFor(() => expect(window.localStorage.getItem(LAYOUT_KEY)).toContain('"runConfig"'));
+    first.unmount();
+    const saved = JSON.parse(window.localStorage.getItem(LAYOUT_KEY)!);
+    saved.panels.runConfig.title = 'Run Config';
+    window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
+
+    renderApp();
+    await waitFor(() => expect(useDock.getState().open).toContain('runConfig'));
+    expect(useDock.getState().api!.getPanel('runConfig')!.title).toBe('Config');
+  });
+
   it('falls back to the default layout when the saved one is unusable', async () => {
     window.localStorage.setItem(LAYOUT_KEY, JSON.stringify({ panels: { nope: {} } }));
     renderApp();
@@ -350,6 +383,7 @@ describe('buildMenus', () => {
       'save',
       'save-as',
       'revert',
+      'export',
       'undo',
       'redo',
       'find-step',
@@ -534,6 +568,7 @@ describe('buildMenus', () => {
       ...clean,
       edit: {
         dirty: true,
+        revertable: true,
         typing: false,
         canUndo: true,
         canRedo: true,
@@ -560,6 +595,29 @@ describe('buildMenus', () => {
     expect(commands.revert).toHaveBeenCalledTimes(1);
     expect(commands.undo).toHaveBeenCalledTimes(1);
     expect(commands.redo).toHaveBeenCalledTimes(1);
+
+    // Session values the run config also sets: nothing to save, something to revert.
+    const kept = { ...clean, edit: { ...clean.edit, revertable: true } };
+    expect(item(kept, 'File', 'save').enabled).toBe(false);
+    expect(item(kept, 'File', 'revert').enabled).toBe(true);
+  });
+
+  it('enables File > Export after Revert only with a session and wires it', () => {
+    const commands = noCommands();
+    commands.exportRecipe = vi.fn();
+    const file = (state: MenuState) => buildMenus(state, commands).find((menu) => menu.label === 'File')!;
+    const ids = file(STATE).items.map((entry) => entry.id);
+
+    expect(ids.indexOf('export')).toBe(ids.indexOf('revert') + 1);
+    expect(file(STATE).items.find((entry) => entry.id === 'export')).toMatchObject({
+      label: 'Export',
+      enabled: false,
+    });
+    const item = file({ ...STATE, sid: 's1' }).items.find((entry) => entry.id === 'export')!;
+    expect(item.enabled).toBe(true);
+    expect(item.shortcut).toBeUndefined();
+    item.action!();
+    expect(commands.exportRecipe).toHaveBeenCalledTimes(1);
   });
 
   it('puts the restart note on Undo as its tooltip', () => {
@@ -1081,16 +1139,16 @@ describe('editing in the shell', () => {
     useSessionStore.getState().setSid(null);
   });
 
-  function renderEditedApp() {
+  function renderEditedApp(doc = session) {
     const fetchMock = mockApi({
       'GET /api/health': { status: 'ok', version: '9.8.7', dev: true, state_dir: '/state', docs_url: 'https://docs.example.org/' },
       'GET /api/sessions': [],
       'GET /api/recipes': { roots: [], recipes: [] },
       'GET /api/ops': { schema: 1, counts: { ops: 0, implementations: 0, sources_resolved: 0 }, categories: [], ops: [] },
-      [`GET /api/sessions/${SID}`]: session,
+      [`GET /api/sessions/${SID}`]: doc,
       [`GET /api/sessions/${SID}/runs`]: [],
-      [`POST /api/sessions/${SID}/sync`]: { session, reloaded: [], conflicts: [], entries: [] },
-      [`POST /api/sessions/${SID}/undo`]: { session, changed: false, changed_hashes: [], entries: [] },
+      [`POST /api/sessions/${SID}/sync`]: { session: doc, reloaded: [], conflicts: [], entries: [] },
+      [`POST /api/sessions/${SID}/undo`]: { session: doc, changed: false, changed_hashes: [], entries: [] },
     });
     render(<App client={testQueryClient()} />);
     return fetchMock;
@@ -1133,6 +1191,92 @@ describe('editing in the shell', () => {
     await user.click(screen.getByRole('menuitem', { name: /^Revert/ }));
     await waitFor(() => expect(posted()).toBe(1));
     confirm.mockRestore();
+  });
+
+  it('counts a value set in the session as unsaved, and Save and Revert follow it', async () => {
+    const user = userEvent.setup();
+    const valued = editableSession({
+      inputs: {
+        ...editableSession().inputs,
+        unsaved: [{ name: 'n', document: 'with_sub.yaml', default: 3, value: 4 }],
+      },
+    });
+    mockApi({
+      'GET /api/health': { status: 'ok', version: '9.8.7', dev: true, state_dir: '/state', docs_url: 'https://docs.example.org/' },
+      'GET /api/sessions': [],
+      'GET /api/recipes': { roots: [], recipes: [] },
+      'GET /api/ops': { schema: 1, counts: { ops: 0, implementations: 0, sources_resolved: 0 }, categories: [], ops: [] },
+      [`GET /api/sessions/${SID}`]: valued,
+      [`GET /api/sessions/${SID}/runs`]: [],
+      [`POST /api/sessions/${SID}/sync`]: { session: valued, reloaded: [], conflicts: [], entries: [] },
+    });
+    render(<App client={testQueryClient()} />);
+    expect(await screen.findByText('session: with_sub (unsaved: 1 value)')).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('*AA-SI Recipe Manager'));
+
+    await user.click(screen.getByRole('button', { name: 'File' }));
+    expect(screen.getByRole('menuitem', { name: /^Revert/ })).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('menuitem', { name: /^Save(?! As)/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save' });
+    const values = within(dialog).getByRole('list', { name: 'Values to save' });
+    expect(values).toHaveTextContent('n: 3 to 4');
+    expect(
+      within(dialog).getByText('Input values changed in this session, written as the defaults in their files:'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('list', { name: 'Files to save' })).toHaveTextContent('with_sub.yaml');
+    expect(within(dialog).getByText(/Other recipes and people that use them get the change/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('shows a session from a server older than the page, which sends no unsaved or kept values', async () => {
+    const user = userEvent.setup();
+    const older = olderServerSession(session);
+    expect(older.inputs).not.toHaveProperty('unsaved');
+    expect(older.inputs).not.toHaveProperty('kept');
+    renderEditedApp(older);
+    expect(await screen.findByText('session: with_sub (unsaved: 1 file)')).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('*AA-SI Recipe Manager'));
+
+    await user.click(screen.getByRole('button', { name: 'File' }));
+    expect(screen.getByRole('menuitem', { name: /^Revert/ })).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('menuitem', { name: /^Save(?! As)/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save' });
+    expect(within(dialog).getByRole('list', { name: 'Files to save' })).toHaveTextContent('sub/leaf.yaml');
+    expect(within(dialog).queryByRole('list', { name: 'Values to save' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled();
+
+    expect(hasUnsaved({ ...older, dirty: [] })).toBe(false);
+    expect(canRevert({ ...older, dirty: [] })).toBe(false);
+    expect(revertMessage(older)).toBe(
+      'Discard the edits to sub/leaf.yaml? The recipe goes back to what is saved on disk, and the undo history is cleared.',
+    );
+    expect(unsavedNote(older)).toBe('The export includes the unsaved edits.');
+  });
+
+  it('names the edited files and the session values in the Revert confirm', () => {
+    const doc = {
+      dirty: ['sub/leaf.yaml'],
+      inputs: { ...editableSession().inputs, unsaved: [{ name: 'n', document: 'with_sub.yaml', default: 3, value: 4 }] },
+    };
+    expect(revertMessage(doc)).toBe(
+      'Discard the edits to sub/leaf.yaml and the value of n? The recipe goes back to what is saved on disk, and the undo history is cleared.',
+    );
+  });
+
+  it('names the session values the run config also sets in the Revert confirm', () => {
+    const doc = {
+      dirty: [],
+      inputs: {
+        ...editableSession().inputs,
+        unsaved: [{ name: 'n', document: 'with_sub.yaml', default: 3, value: 4 }],
+        kept: ['m'],
+      },
+    };
+    expect(revertMessage(doc)).toBe(
+      'Discard the values of n and m? The recipe goes back to what is saved on disk, and the undo history is cleared.',
+    );
+    expect(hasUnsaved({ ...doc, inputs: { ...doc.inputs, unsaved: [] } })).toBe(false);
+    expect(canRevert({ ...doc, inputs: { ...doc.inputs, unsaved: [] } })).toBe(true);
   });
 
   it('opens Save with Ctrl+S', async () => {

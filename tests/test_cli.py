@@ -192,6 +192,210 @@ class TestGenerateCommand:
         result = runner.invoke(main, ["generate", "/no/such/recipe.yaml"])
         assert result.exit_code != 0
 
+    def test_generate_dry_run_lists_files_and_writes_nothing(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        out = tmp_path / "flow"
+        out.mkdir()
+        (out / "README.md").write_text("mine", encoding="utf-8")
+        runner = CliRunner()
+        result = runner.invoke(
+            main,
+            [
+                "generate", str(recipe_path), "--format", "echodataflow",
+                "-o", str(out), "--dry-run",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        assert lines[0] == "Would write:"
+        assert lines[1].strip() == str(out / "flows_simple_ek60_pipeline.py")
+        assert f"{out / 'README.md'}  (exists)" in result.output
+        assert len(lines) == 7
+        assert [p.name for p in out.iterdir()] == ["README.md"]
+
+    def test_generate_dry_run_default_notebook(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        result = CliRunner().invoke(main, ["generate", str(recipe_path), "--dry-run"])
+        assert result.exit_code == 0, result.output
+        expected = tmp_path / "simple_ek60_pipeline.ipynb"
+        assert result.output.splitlines() == ["Would write:", f"  {expected}"]
+        assert not expected.exists()
+
+    def test_generate_starts_from_the_run_config_inputs(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        other = tmp_path / "other_raw"
+        other.mkdir()
+        config = tmp_path / "chosen.yaml"
+        config.write_text(
+            f"inputs:\n  raw_input_folder: {other.as_posix()}\n", encoding="utf-8"
+        )
+        runner = CliRunner()
+
+        found = runner.invoke(
+            main, ["generate", str(recipe_path), "--format", "script", "--config",
+                   str(config), "-o", str(tmp_path / "chosen.py")],
+        )
+        given = runner.invoke(
+            main, ["generate", str(recipe_path), "--format", "script", "--config",
+                   str(config), "--input", "netcdf_output_folder=nc",
+                   "-o", str(tmp_path / "given.py")],
+        )
+
+        assert found.exit_code == 0, found.output
+        assert given.exit_code == 0, given.output
+        text = (tmp_path / "chosen.py").read_text(encoding="utf-8")
+        assert f"raw_input_folder = '{other.as_posix()}'  # path" in text
+        assert "_setup_files__raw_input_folder = raw_input_folder" in text
+        assert "netcdf_output_folder = 'nc'  # path" in (
+            tmp_path / "given.py"
+        ).read_text(encoding="utf-8")
+
+    def test_generate_finds_the_recipes_own_run_config(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        (tmp_path / "recipe.config.yaml").write_text(
+            "inputs:\n  netcdf_output_folder: from_config\n", encoding="utf-8"
+        )
+
+        result = CliRunner().invoke(
+            main, ["generate", str(recipe_path), "--format", "script"]
+        )
+
+        assert result.exit_code == 0, result.output
+        text = (tmp_path / "simple_ek60_pipeline.py").read_text(encoding="utf-8")
+        assert "netcdf_output_folder = 'from_config'  # path" in text
+
+    def test_generate_reports_a_run_config_that_is_not_yaml(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        (tmp_path / "recipe.config.yaml").write_text(
+            "inputs: {netcdf_output_folder: nc\nexecutor: [\n", encoding="utf-8"
+        )
+
+        result = CliRunner().invoke(
+            main, ["generate", str(recipe_path), "--format", "script"]
+        )
+
+        assert result.exit_code == 1
+        assert "Error: Config file" in result.output
+        assert "is not valid YAML" in result.output
+        assert isinstance(result.exception, SystemExit)
+        assert not (tmp_path / "simple_ek60_pipeline.py").exists()
+
+    def test_generate_asks_for_overwrite_in_cli_words(self, tmp_path):
+        recipe_path = _write_recipe(tmp_path)
+        out = tmp_path / "out.py"
+        out.write_text("mine", encoding="utf-8")
+
+        result = CliRunner().invoke(
+            main, ["generate", str(recipe_path), "--format", "script", "-o", str(out)]
+        )
+
+        assert result.exit_code == 1
+        assert f"Output already exists: {out}. Pass --overwrite" in result.output
+        assert "overwrite=True" not in result.output
+
+    def test_generate_reads_input_values_for_their_declared_type(self, tmp_path):
+        recipe_path = tmp_path / "typed.yaml"
+        recipe_path.write_text(
+            textwrap.dedent("""\
+                recipe: {name: typed, version: "1.0", schema_version: "1"}
+                inputs:
+                  depth: {type: float}
+                  count: {type: int}
+                  label: {type: str}
+                steps:
+                  - id: add
+                    op: custom
+                    params: {a: "${inputs.count}", b: "${inputs.depth}"}
+                    custom_spec:
+                      description: Add.
+                      callable_path: _stage9_helpers.add
+                      params: {a: {type: int}, b: {type: float}}
+                      outputs: {out: {type: float}}
+                      output_map: {out: __return__}
+                      dependency: {name: pytest, version: ">=7.0", source: pypi}
+            """),
+            encoding="utf-8",
+        )
+
+        result = CliRunner().invoke(
+            main,
+            [
+                "generate", str(recipe_path), "--format", "script",
+                "--input", "depth=5", "--input", "count=3", "--input", "label=7",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        text = (tmp_path / "typed.py").read_text(encoding="utf-8")
+        assert "depth = 5.0  # float\ncount = 3  # int\nlabel = '7'  # str" in text
+
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_generate_refuses_output_paths_of_the_wrong_kind(self, tmp_path, dry_run):
+        recipe_path = _write_recipe(tmp_path)
+        (tmp_path / "taken").write_text("mine", encoding="utf-8")
+        runner = CliRunner()
+        flag = ["--dry-run"] if dry_run else []
+
+        named = runner.invoke(
+            main,
+            ["generate", str(recipe_path), "--format", "echodataflow",
+             "-o", str(tmp_path / "exports" / "x.py"), *flag],
+        )
+        under = runner.invoke(
+            main,
+            ["generate", str(recipe_path), "--format", "script",
+             "-o", str(tmp_path / "taken" / "x.py"), *flag],
+        )
+
+        assert named.exit_code == 1
+        assert "echodataflow export is a folder" in named.output
+        assert not (tmp_path / "exports").exists()
+        assert under.exit_code == 1
+        assert "'taken' is a file, so the output cannot go under it" in under.output
+        assert "WinError" not in under.output
+
+    def test_spec_dir_help_mentions_the_run_config_only_where_read(self):
+        runner = CliRunner()
+        reads = runner.invoke(main, ["generate", "--help"]).output
+        alone = runner.invoke(main, ["graph", "--help"]).output
+
+        assert "after the run config's" in " ".join(reads.split())
+        assert "--spec-dir" in alone
+        assert "run config" not in " ".join(alone.split())
+
+    def test_generate_base_dir_checks_relative_paths_there(self, tmp_path, monkeypatch):
+        folder = tmp_path / "recipes"
+        (folder / "data").mkdir(parents=True)
+        recipe_path = folder / "relative.yaml"
+        recipe_path.write_text(
+            textwrap.dedent("""\
+                recipe: {name: relative, version: "1.0", schema_version: "1"}
+                steps:
+                  - id: count
+                    op: custom
+                    params: {folder: data}
+                    custom_spec:
+                      description: Count entries.
+                      callable_path: _stage9_helpers.count_entries
+                      params: {folder: {type: path}}
+                      outputs: {n: {type: int}}
+                      output_map: {n: __return__}
+                      dependency: {name: pytest, version: ">=7.0", source: pypi}
+            """),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        runner = CliRunner()
+        args = ["generate", str(recipe_path), "--format", "script"]
+
+        without = runner.invoke(main, args)
+        assert without.exit_code != 0
+        assert "does not exist: data" in without.output
+
+        result = runner.invoke(main, [*args, "--base-dir", str(folder)])
+        assert result.exit_code == 0, result.output
+        assert (folder / "relative.py").exists()
+
 
 class TestDryRunCommand:
     def test_dry_run_exits_zero_for_valid_recipe(self, tmp_path):

@@ -44,6 +44,14 @@ class TestResolveRef:
         ref = FoldedCheckpointRef("m", "out", ("h0", "h1", "h2"))
         assert resolve_ref(ref, manager) == [10, 20, 30]
 
+    def test_a_none_hash_is_a_skipped_instance_and_loads_nothing(self, tmp_path):
+        manager = CheckpointManager(tmp_path / "ckpt", {"m": "hash"})
+        manager.save("m", {"out": 20}, instance_hash="h1")
+        ref = FoldedCheckpointRef("m", "out", (None, "h1", None))
+        with patch.object(manager, "load", wraps=manager.load) as spy:
+            assert resolve_ref(ref, manager) == [None, 20, None]
+        spy.assert_called_once()
+
     def test_folded_checkpoint_ref_without_store_raises(self):
         ref = FoldedCheckpointRef("m", "out", ("h0",))
         with pytest.raises(PipelineExecutionError):
@@ -55,16 +63,19 @@ class TestSharedResolutionPath:
     and RuntimeContext.get() must both route every ref through resolve_ref."""
 
     def test_materialize_routes_through_resolve_ref(self, tmp_path):
+        """A closure's checkpoint ref loads on first read, once."""
         manager = CheckpointManager(tmp_path / "ckpt", {"s": "hash"})
         manager.save("s", {"out": 5})
         closure = TaskClosure(refs={("s", "out"): CheckpointRef("s", "out")})
         with patch(
-            "aa_recipe_manager.executor.engine.tasks.resolve_ref",
+            "aa_recipe_manager.executor.invocation.resolve_ref",
             wraps=resolve_ref,
         ) as spy:
             runtime = closure.materialize(manager)
+            spy.assert_not_called()
+            assert runtime.get("s", "out") == 5
+            assert runtime.get("s", "out") == 5
         spy.assert_called_once()
-        assert runtime.get("s", "out") == 5
 
     def test_runtime_context_get_routes_through_resolve_ref(self, tmp_path):
         manager = CheckpointManager(tmp_path / "ckpt", {"s": "hash"})

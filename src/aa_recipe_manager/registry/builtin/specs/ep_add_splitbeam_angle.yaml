@@ -5,10 +5,12 @@ description: >
   Sv Dataset using echopype. Needed before the "blackwell" and phase seafloor
   detectors.
 notes: >
-  This step is echopype.consolidate.add_splitbeam_angle called directly, so
-  the angle computation and its parameters are echopype's. The angles are
-  added on ``(channel, ping_time, range_sample)`` when the source EchoData
-  contains split-beam angle data.
+  This step calls echopype.consolidate.add_splitbeam_angle, so the angle
+  computation and its parameters are echopype's. It first checks that none of
+  the four angle calibration parameters in ``ds_Sv`` is None on a channel and
+  names the parameter and channel when one is. The angles are added on
+  ``(channel, ping_time, range_sample)`` when the source EchoData contains
+  split-beam angle data.
 
   The Blackwell detector thresholds the per-sample split-beam angle fields.
   Calibration parameters such as ``angle_offset_alongship`` are used by
@@ -66,12 +68,13 @@ params:
     default: false
 implementations:
   - key: default
-    callable_path: echopype.consolidate.add_splitbeam_angle
+    callable_path: aa_si_utils.utils.add_splitbeam_angle
     default: true
     dependency:
-      name: echopype
-      version: ">=0.6.0"
-      source: pypi
+      name: aa-si-utils
+      version: ">=0.1.0"
+      source: git
+      url: https://github.com/BLayman-NOAA/AA-SI_Utils.git
     param_map:
       ds_Sv: source_Sv
     output_map:

@@ -595,6 +595,14 @@
           "disposed": false,
           "many": false,
           "semantic": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the standardized channels and the spheres they were calibrated with, for review before the mapping.",
+          "disposed": false,
+          "many": false,
+          "semantic": null
         }
       ]
     },
@@ -851,6 +859,14 @@
           "disposed": false,
           "many": false,
           "semantic": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the records averaged or merged while resolving conflicts. Empty when nothing was combined or nothing stood out.",
+          "disposed": false,
+          "many": false,
+          "semantic": null
         }
       ]
     },
@@ -954,6 +970,17 @@
       }
     },
     {
+      "id": "out:standardize_cal.warnings",
+      "kind": "output",
+      "label": "standardize_cal.warnings",
+      "type": "list",
+      "declared": false,
+      "from": {
+        "step": "standardize_cal",
+        "output": "warnings"
+      }
+    },
+    {
       "id": "out:build_cal_mapping.missing_params",
       "kind": "output",
       "label": "build_cal_mapping.missing_params",
@@ -973,6 +1000,17 @@
       "from": {
         "step": "build_cal_mapping",
         "output": "unused_files"
+      }
+    },
+    {
+      "id": "out:build_cal_mapping.warnings",
+      "kind": "output",
+      "label": "build_cal_mapping.warnings",
+      "type": "list",
+      "declared": false,
+      "from": {
+        "step": "build_cal_mapping",
+        "output": "warnings"
       }
     }
   ],
@@ -1243,6 +1281,15 @@
       "type": "dict"
     },
     {
+      "source": "standardize_cal",
+      "target": "out:standardize_cal.warnings",
+      "kind": "exit",
+      "source_output": "warnings",
+      "target_input": null,
+      "label": "warnings",
+      "type": "list"
+    },
+    {
       "source": "build_cal_mapping",
       "target": "out:build_cal_mapping.missing_params",
       "kind": "exit",
@@ -1258,6 +1305,15 @@
       "source_output": "unused_files",
       "target_input": null,
       "label": "unused_files",
+      "type": "list"
+    },
+    {
+      "source": "build_cal_mapping",
+      "target": "out:build_cal_mapping.warnings",
+      "kind": "exit",
+      "source_output": "warnings",
+      "target_input": null,
+      "label": "warnings",
       "type": "list"
     }
   ],

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -113,6 +113,8 @@ class RecipeWorkspace:
         history: The undo and redo stacks.
         journal: The working copy's history record, or None.
         warnings: What ``reopen`` could not restore; empty otherwise.
+        spec_dirs: Extra spec library folders for the ops the recipe uses
+            that are not built in, as a run gets them; empty by default.
     """
 
     def __init__(
@@ -147,6 +149,7 @@ class RecipeWorkspace:
         self.copy_dir = copy_dir
         self.journal: Journal | None = None
         self.warnings: list[str] = []
+        self.spec_dirs: list[str | Path] = []
         self.history = History()
         self._seq = 0
         self._written: dict[Path, str] = {root.path: root.text} if copy_dir else {}
@@ -435,6 +438,7 @@ class RecipeWorkspace:
                 inputs=inputs,
                 check_versions=check_versions,
                 base_dir=self.base_dir,
+                spec_dirs=self.spec_dirs,
             )
         found = []
         for warning in caught:
@@ -444,7 +448,7 @@ class RecipeWorkspace:
                 warnings.warn_explicit(
                     warning.message, warning.category, warning.filename, warning.lineno
                 )
-        found += _undeclared_names(self._recipe)
+        found += _undeclared_names(self._recipe, self.spec_dirs)
         report.warnings += [w for w in dict.fromkeys(found) if w not in report.warnings]
         return report
 
@@ -523,6 +527,18 @@ class RecipeWorkspace:
         if self.journal is not None:
             self.journal.mark("redo", entry.seq)
         return entry
+
+    def restore_redo(self, entries: list[HistoryEntry]) -> None:
+        """Make ``entries`` the redo stack again, in the history and its journal.
+
+        For edits applied and undone as one action that failed: undoing them
+        left them on the redo stack, in place of what was there before.
+
+        Args:
+            entries: The redo stack from before the action, oldest first.
+        """
+        self.history.redo_stack[:] = entries
+        self._compact()
 
     def check_disk(self) -> list[str]:
         """Labels of live documents whose origin no longer holds ``saved_text``."""
@@ -851,11 +867,15 @@ class RecipeWorkspace:
         from aa_recipe_manager.registry.loader import load_registry, recipe_ops
 
         try:
+            registry = load_registry(recipe_ops(recipe), self.spec_dirs)
+        except (FileNotFoundError, ValueError) as exc:
+            return [str(exc)]
+        try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", UserWarning)
                 build_dag(
                     recipe,
-                    load_registry(recipe_ops(recipe)),
+                    registry,
                     input_values=inputs,
                     check_versions=False,
                     base_dir=self.base_dir,
@@ -1001,17 +1021,24 @@ def _restore_missing(journal: Journal, root_copy: Path, origin: Path) -> list[st
     return restored
 
 
-def _undeclared_names(recipe: Recipe) -> list[str]:
+def _undeclared_names(
+    recipe: Recipe, spec_dirs: Sequence[str | Path] = ()
+) -> list[str]:
     """Warnings for params and include overrides that match nothing declared.
 
     A param is checked only against a registered spec that declares params;
     a spec with none (``compute_sv``) passes its callable's keywords through,
     and a custom step's spec is the recipe's own. An override is flagged when
     the sub-recipe does not declare the input and no step of it uses one.
+    Library params are not checked when the libraries do not load, which
+    the dry run reports.
     """
     from aa_recipe_manager.registry.loader import load_registry, recipe_ops
 
-    registry = load_registry(recipe_ops(recipe))
+    try:
+        registry = load_registry(recipe_ops(recipe), spec_dirs)
+    except (FileNotFoundError, ValueError):
+        registry = load_registry()
     found = []
     for step in recipe.steps:
         if step.op == "custom" or not registry.has_spec(step.op):

@@ -14,6 +14,7 @@ from aa_recipe_manager.generator.backends.notebook import (
     _build_callable_aliases,
     _collect_imports,
     _indent_lines,
+    _literal,
     _render_extraction,
 )
 from aa_recipe_manager.generator.echodataflow.flow_runtime import HELPERS
@@ -140,12 +141,12 @@ def _render_value(
         return "[" + ", ".join(items) + "]"
     if isinstance(raw, dict):
         items = ", ".join(
-            f"{key!r}: {_render_value(value, var_names, optional_inputs, True)}"
+            f"{_literal(key)}: {_render_value(value, var_names, optional_inputs, True)}"
             for key, value in raw.items()
         )
         return "{" + items + "}"
     if not isinstance(raw, str):
-        return repr(raw)
+        return _literal(raw)
     if in_dict:
         unsettable = [n for n in _INPUT_REF.findall(raw) if n in optional_inputs]
         if iter_step_refs(raw) or raw.strip() == "${_item}" or unsettable:
@@ -246,7 +247,7 @@ def _extraction_lines(var: str, rule: str, port: Any) -> list[str]:
         "try:",
         f"    {var} = {expr}",
         "except (KeyError, IndexError, AttributeError, TypeError):",
-        f"    {var} = {port.default!r}",
+        f"    {var} = {_literal(port.default)}",
     ]
 
 
@@ -441,7 +442,7 @@ def _signature_lines(
             lines.append(f"{annotated} = None,")
         else:
             annotated = f"{name}: {hint}" if hint else name
-            lines.append(f"{annotated} = {decl.default!r},")
+            lines.append(f"{annotated} = {_literal(decl.default)},")
     lines.append('output_dir: str = "outputs",')
     return lines, optional_inputs
 

@@ -99,7 +99,9 @@ def test_set_inputs(client, config):
     assert declared["n"]["source"] == "session"
     assert declared["n"]["value"] == 2
     assert session["inputs"]["values"]["n"] == 2
-    assert session_record(config, sid)["inputs"] == {"n": 2}
+    # The value is an edit of the default, so the record keeps no value.
+    assert session_record(config, sid)["inputs"] == {}
+    assert session["dirty"] == ["with_sub.yaml"]
 
     response = client.put(
         f"/api/sessions/{sid}/inputs", json={"values": {}}, headers=HEADERS
@@ -212,6 +214,15 @@ def test_open_outside_the_roots_is_403(client, tmp_path):
     assert response.json()["error"] == "PathNotAllowed"
 
 
+def test_open_a_remote_url_is_400(client, config):
+    response = client.post(
+        "/api/sessions", json={"path": "gs://bucket/flat.yaml"}, headers=HEADERS
+    )
+    assert response.status_code == 400
+    assert "is a remote URL; choose a local path." in response.json()["message"]
+    assert not (config.state_dir / "sessions").exists()
+
+
 def test_open_missing_file_is_404(client):
     path = (FIXTURES / "missing.yaml").as_posix()
     response = client.post("/api/sessions", json={"path": path}, headers=HEADERS)
@@ -302,6 +313,86 @@ def test_malformed_folder_config_is_a_problem(client, config, tmp_path):
     assert_config_problem(client, session, "unknown key")
     listed = [item["id"] for item in client.get("/api/sessions").json()]
     assert listed == [session["id"]]
+
+
+NOT_YAML = "inputs: {factor: 5\nexecutor: [\n"
+
+
+def sync(client, sid):
+    response = client.post(f"/api/sessions/{sid}/sync", headers=HEADERS)
+    assert response.status_code == 200, response.text
+    return response.json()["session"]
+
+
+def test_a_config_broken_while_open_is_a_problem_until_fixed(client, config, tmp_path):
+    root = recipe_root_with_flat(config, tmp_path)
+    own = root / "flat.config.yaml"
+    own.write_text("inputs: {factor: 5}\n")
+    session = open_flat(client, root)
+    assert session["inputs"]["values"]["factor"] == 5
+
+    own.write_text(NOT_YAML)
+    broken = sync(client, session["id"])
+    assert_config_problem(client, broken, "is not valid YAML")
+    assert broken["inputs"]["values"]["factor"] == 3
+
+    own.write_text("inputs: {factor: 7}\n")
+    fixed = sync(client, session["id"])
+    assert fixed["validation"]["valid"], fixed["validation"]
+    assert fixed["run_config"]["error"] is None
+    assert fixed["run_config"]["source"] == own.as_posix()
+    assert fixed["inputs"]["values"]["factor"] == 7
+
+
+def test_a_sibling_config_that_is_not_yaml_does_not_break_the_session(
+    client, config, tmp_path
+):
+    root = recipe_root_with_flat(config, tmp_path)
+    shutil.copy(root / "flat.yaml", root / "other.yaml")
+    shutil.copy(root / "flat.yaml", root / "third.yaml")
+    (root / "other.config.yaml").write_text(NOT_YAML)
+    shared = root / "aa-recipe.config.yaml"
+    shared.write_text("inputs: {factor: 6}\n")
+
+    session = open_flat(client, root)
+
+    assert session["validation"]["valid"], session["validation"]
+    assert session["run_config"]["path"] == shared.as_posix()
+    assert session["run_config"]["shared_with"] == [(root / "third.yaml").as_posix()]
+
+
+def test_a_config_is_created_beside_a_server_config_that_is_not_yaml(
+    client, config, tmp_path
+):
+    root = recipe_root_with_flat(config, tmp_path)
+    config.run_config = root / "server.config.yaml"
+    config.run_config.write_text(NOT_YAML)
+    session = open_flat(client, root)
+    assert_config_problem(client, session, "is not valid YAML")
+
+    response = client.post(
+        f"/api/sessions/{session['id']}/config-file", json={}, headers=HEADERS
+    )
+
+    assert response.status_code == 201, response.text
+    created = (root / "flat.config.yaml").resolve().as_posix()
+    assert response.json()["run_config"]["chosen"] == created
+    assert response.json()["run_config"]["error"] is None
+
+
+def test_a_shared_config_created_while_open_is_found_on_sync(client, config, tmp_path):
+    root = recipe_root_with_flat(config, tmp_path)
+    session = open_flat(client, root)
+    assert session["run_config"]["path"] is None
+    assert sync(client, session["id"])["version"] == session["version"]
+
+    shared = root / "aa-recipe.config.yaml"
+    shared.write_text("inputs: {factor: 6}\n")
+    synced = sync(client, session["id"])
+
+    assert synced["version"] == session["version"] + 1
+    assert synced["run_config"]["source"] == shared.as_posix()
+    assert synced["inputs"]["values"]["factor"] == 6
 
 
 def test_include_outside_the_recipe_folder_is_refused(client, config, tmp_path):

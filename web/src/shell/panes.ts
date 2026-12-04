@@ -49,7 +49,7 @@ export const PANES: PaneDef[] = [
   { id: 'inspector', title: 'Inspector', placement: { reference: 'echogram', direction: 'right' }, initialWidth: 290 },
   { id: 'inputs', title: 'Inputs', placement: { reference: 'inspector', direction: 'within' }, inactive: true },
   { id: 'runSettings', title: 'Run Settings', placement: { reference: 'inspector', direction: 'within' }, inactive: true },
-  { id: 'runConfig', title: 'Run Config', placement: { reference: 'inspector', direction: 'within' }, inactive: true },
+  { id: 'runConfig', title: 'Config', placement: { reference: 'inspector', direction: 'within' }, inactive: true },
   { id: 'ops', title: 'Ops', placement: { reference: 'inspector', direction: 'within' }, inactive: true },
   { id: 'logs', title: 'Logs', placement: { reference: 'recipes', direction: 'right' }, widthShare: 2 / 3 },
   { id: 'runs', title: 'Runs', placement: { reference: 'logs', direction: 'within' }, inactive: true },

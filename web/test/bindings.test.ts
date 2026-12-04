@@ -102,7 +102,7 @@ describe('bindingTarget', () => {
     expect(targetOperation(session, 4)).toBeNull();
     const config = target('config');
     expect(targetText(withSubGraph, config, 'flat.config.yaml')).toBe(
-      'Set in flat.config.yaml; edit it in the Run Config pane',
+      'Set in flat.config.yaml; edit it in the Config pane',
     );
     expect(targetOperation(config, 4)).toBeNull();
   });

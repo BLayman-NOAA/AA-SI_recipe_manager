@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { echogramCandidate, findStep } from '../api/graph';
+import { canRevert, hasUnsaved } from '../api/models';
 import { useCurrentSession, useRecoverWhenServerAnswers, useSessions } from '../api/queries';
 import { selectStep } from '../diagram/locate';
 import { useEchogramStore } from '../echogram/store';
@@ -133,7 +134,8 @@ export function Shell() {
   const session = useCurrentSession().data;
   const graph = session?.graph;
   const history = session?.history;
-  const dirty = (session?.dirty.length ?? 0) > 0;
+  const dirty = session ? hasUnsaved(session) : false;
+  const revertable = session ? canRevert(session) : false;
   const typing = useYamlEditors((state) => dueFiles(state.files).length > 0);
   const selectedStep = selected?.kind === 'step' && graph ? findStep(graph, selected.id) : undefined;
   const echogramSelected = Boolean(selectedStep && echogramCandidate(selectedStep));
@@ -172,6 +174,7 @@ export function Shell() {
       },
       edit: {
         dirty,
+        revertable,
         typing,
         canUndo: history?.can_undo ?? false,
         canRedo: history?.can_redo ?? false,

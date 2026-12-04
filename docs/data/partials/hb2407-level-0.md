@@ -143,4 +143,5 @@
     )
     mapping_dict = _result['mapping_dict']
     calibration_dict = _result['calibration_dict']
+    warnings = _result['warnings']
     ```

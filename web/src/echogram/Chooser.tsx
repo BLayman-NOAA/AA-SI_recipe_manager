@@ -14,7 +14,7 @@ interface ChooserProps {
 /** Which outputs and variables of a step to draw, when it offers more than one. */
 export function Chooser({ step, choices, selected, lines = [], onAdd, onDone }: ChooserProps) {
   const [index, setIndex] = useState(selected);
-  // One after another, so the first line's value is in place before the next asks for it.
+  // One after another, so the rows land in the order offered.
   const addAll = async () => {
     for (const line of lines) await onAdd(line);
   };

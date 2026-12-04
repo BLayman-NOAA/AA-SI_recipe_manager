@@ -3,9 +3,9 @@
   "generator": "aa-recipe-manager 0.1.0",
   "source_links": true,
   "counts": {
-    "ops": 56,
-    "implementations": 55,
-    "sources_resolved": 54
+    "ops": 57,
+    "implementations": 56,
+    "sources_resolved": 55
   },
   "categories": [
     "annotation",
@@ -419,14 +419,14 @@
             "qualname": "add_line_overlay",
             "signature": "add_line_overlay(ds, line_file_path=None, line_name='line', file_format='auto', vertical_reference='surface', min_status=None, max_gap_s=None, edge_extend_s=0.0, depth_offset_m=0.0, min_coverage=0.0, file_time_start=None, file_time_end=None, long_name=None, window=None, window_key=None)",
             "doc": "Attach a depth-versus-time line from a file to a Dataset.\n\nOne entry point over the two line formats this workflow meets. Which one a\nfile is decides itself from the extension, so a recipe names the file and\nnot the reader.\n\nThe two formats do not carry the same thing, and the difference shows in\nwhat gets added:\n\n``.evl``\n    An Echoview line export, one line per file. Adds a single variable\n    named exactly *line_name*. This is the format seabed exports and\n    individual dive lines arrive in, so a dive profile with its two\n    confidence bounds is three files and three calls.\n\n``.csv``\n    The R-written click file, which carries a whole dive profile at once.\n    Adds four variables from the one file, *line_name* used as a prefix:\n    ``{line_name}_depth`` (the raw click depths), ``{line_name}_fit`` (the\n    LOESS-smoothed curve), and ``{line_name}_lower_ci`` /\n    ``{line_name}_upper_ci``.\n\nSo *line_name* is an exact name for an EVL and a prefix for a CSV. That\nasymmetry is in the data rather than in this function: one file holds one\nline, the other holds four.\n\nThe alignment arguments below (*vertical_reference* through\n*file_time_end*) apply to ``.evl`` only. A CSV carries its own timestamps\nand is joined on nearest ping within 30 seconds.\n\nTwo ways to say which file. ``line_file_path`` is the direct form.\n``window`` takes a mapping and reads the path out of it under\n*window_key*, which is what a mapped fan-out needs: ``${_item}`` is an\nall-or-nothing token with no attribute access, so a step mapped over a list\nof window dicts cannot pull the path out of the item as its own param. A\nwindow also supplies *file_time_start* / *file_time_end* when those are not\ngiven directly.\n\nA dive profile is three separate ``.evl`` exports, so attaching a whole one\nfrom a window is three calls differing only in *window_key* and\n*line_name*. The click ``.csv`` form carries all three plus the raw click\ndepths in a single file, and needs only one.\n\nArgs:\n    ds (xr.Dataset): Dataset to attach to, supplying the target\n        ``ping_time``. Not modified in place.\n    line_file_path (str | Path | list | None): Line file. For ``.evl`` this\n        may also be a folder or list to select from with *file_time_start*\n        / *file_time_end*. May be a remote fsspec URL. Mutually exclusive\n        with *window*; exactly one is required.\n    line_name (str): Variable name for an EVL, variable prefix for a CSV.\n    file_format (str): ``\"auto\"`` (default), ``\"evl\"`` or ``\"csv\"``.\n        ``\"auto\"`` reads ``.evl`` as EVL and anything else as CSV.\n    vertical_reference (str): EVL only. ``\"surface\"`` (default) or\n        ``\"transducer\"``.\n    min_status (int | None): EVL only. Drop points below this Echoview\n        status.\n    max_gap_s (float | None): EVL only. Widest hole to interpolate across.\n    edge_extend_s (float | None): EVL only. Seconds past the line's ends to\n        hold the end depths.\n    depth_offset_m (float): EVL only. Constant metres added to the line.\n    min_coverage (float): EVL only. Fraction of pings that must get a\n        finite depth.\n    file_time_start (str | datetime | None): EVL only. Window lower bound\n        for selecting line files out of a folder.\n    file_time_end (str | datetime | None): EVL only. Window upper bound.\n    long_name (str | None): EVL only. ``long_name`` attribute for the added\n        variable.\n    window (Mapping | None): Mapping carrying the line path under\n        *window_key*, plus optional ``start`` / ``end`` bounds and a\n        ``label``. Extra keys are ignored.\n    window_key (str | None): Key the line path is read from. Required when\n        *window* is given, since a window normally carries several lines\n        and there is no sensible default among them.\n\nReturns:\n    xr.Dataset: A copy of *ds* with the line variable(s) added.\n\nRaises:\n    TypeError: If *window* is given and is not a mapping.\n    ValueError: If both or neither of *line_file_path* and *window* are\n        given, if *window_key* is missing or absent from the window, or if\n        *file_format* is not \"auto\", \"evl\" or \"csv\".",
-            "line": 2028,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2028",
+            "line": 2556,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2556",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -517,14 +517,14 @@
             "qualname": "apply_mask_to_sv",
             "signature": "apply_mask_to_sv(ds_Sv, mask, fill_value=nan)",
             "doc": "Apply a boolean mask to the Sv variable in a dataset.\n\nFine-resolution Sv goes through ``echopype.mask.apply_mask``, which records\nits own provenance. That function checks the mask against ``ping_time`` and\n``range_sample`` specifically, so it rejects a gridded product: MVBS binned\non depth carries a ``depth`` dimension and no ``range_sample`` at all.\nMasking a grid is the same operation on a different axis, so it falls back\nto ``where`` rather than being an error.\n\nArgs:\n    ds_Sv (xr.Dataset): Sv dataset to mask.\n    mask (xr.DataArray): Boolean mask (True = keep, False = exclude).\n    fill_value: Value to assign where mask is False (default: ``np.nan``).\n\nReturns:\n    xr.Dataset: Masked copy of *ds_Sv*.",
-            "line": 2510,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2510",
+            "line": 3038,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3038",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -869,7 +869,7 @@
           "expected_variables": [],
           "expected_coords": [],
           "provenance_role": null,
-          "notes": "Each conflict carries the candidate calibration keys, a summary of every candidate, the raw files and channel ids it affects, and distinguishing_fields naming what actually differs between the candidates. That list excludes the fields two calibration records differ in by construction, such as the source filename and the created timestamp, so it names only what a reviewer has to weigh. It is empty when the candidates match everywhere it matters. The output is empty when the mapping completed."
+          "notes": "Each conflict carries the candidate calibration keys, a summary of every candidate including its sphere and the frequencies it covers (coverage_hz), the raw files and channel ids it affects, and distinguishing_fields naming what actually differs between the candidates. That list excludes the fields two calibration records differ in by construction, such as the source filename and the created timestamp, so it names only what a reviewer has to weigh. It is empty when the candidates match everywhere it matters. The output is empty when the mapping completed."
         },
         {
           "name": "single_channel_data",
@@ -882,6 +882,18 @@
           "expected_coords": [],
           "provenance_role": null,
           "notes": "Each channel carries its _calibration_file_key, and every key in mapping_dict names one of them, which is why this rather than the standardization step's payload goes to the archive. JSON-safe."
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the records averaged or merged while resolving conflicts. Empty when nothing was combined or nothing stood out.",
+          "required": false,
+          "default": null,
+          "many": false,
+          "expected_variables": [],
+          "expected_coords": [],
+          "provenance_role": null,
+          "notes": "Each warning is a dict with code, severity (\"info\" or \"caution\"), calibration_key, band_hz ([start, end] or null), value (a number or null) and message. The codes are different_spheres (an average of calibrations made with different spheres), overlap_difference (the combined calibrations differ by more than 0.5 dB in gain where they overlap, with the difference as value) and merge_hole (part of a merge's band no calibration covers, with the hole as band_hz). Nothing is refused: a caller decides how to present them. The same warnings are listed on the calibration's entry in the provenance report. JSON-safe.\nA step loaded from a cache entry written before this output existed has none, so it reads as null rather than an empty list."
         }
       ],
       "params": [
@@ -944,7 +956,7 @@
           "required": false,
           "constraints": {},
           "fingerprint_mode": "off",
-          "notes": "A merge takes the calibrations in the order given: the first is used wherever its sphere is valid and each later one fills only what the earlier ones leave, so the sphere may differ. Frequencies none of them covers stay uncovered, which is reported as a warning and in the provenance, never refused.\nAn average or merge is written as a new single-channel file with is_averaged or is_merged set, the conflict's channels are mapped to it, and the candidates it was made from are set aside; an average made only to be merged is not written. Only calibrations of the same transducer, at the same settings and with the same sphere, can be averaged; only FM calibrations can be merged.\nChoices are applied in every conflict_resolution mode before that mode's handler runs, so a partial map resolves what it covers and leaves the rest to be reported, prompted for, or raised on. An unknown conflict id, a malformed choice, a key that is not one of that conflict's candidates, or candidates that cannot be combined, is an error, and nothing is changed."
+          "notes": "A merge takes the calibrations in the order given: the first is used wherever it has values and each later one fills only what the earlier ones leave. Frequencies none of them covers stay uncovered, which is reported as a warning and in the provenance, never refused.\nAn average takes the mean in the linear domain wherever more than one calibration has values, and the one calibration's value elsewhere. A calibration has values in each run of its frequency points; a jump in their spacing is a gap, such as the band left out around a sphere's target strength null, and is never interpolated across.\nAn average or merge is written as a new single-channel file with is_averaged or is_merged set, the conflict's channels are mapped to it, and the candidates it was made from are set aside; an average made only to be merged is not written. Only calibrations of the same transducer at the same settings can be combined; the sphere may differ, which the warnings output reports along with any large difference between them. Only FM calibrations can be merged.\nChoices are applied in every conflict_resolution mode before that mode's handler runs, so a partial map resolves what it covers and leaves the rest to be reported, prompted for, or raised on. An unknown conflict id, a malformed choice, a key that is not one of that conflict's candidates, or candidates that cannot be combined, is an error, and nothing is changed."
         },
         {
           "name": "tolerances",
@@ -1080,19 +1092,19 @@
             "module": "aa_si_calibration.calibration",
             "qualname": "build_calibration_mapping",
             "signature": "build_calibration_mapping(output_base, single_channel_dir=None, raw_configs_path=None, raw_file_configs=None, conflict_resolution='error', keep_unused=True, short_filenames=True, verbose=True, calibration_choices=None, tolerances=None, unmapped_channels=None, cruise_id=None, record_author=None)",
-            "doc": "Match each raw channel to its calibration data and save the mapping.\n\nLoads the raw file configurations and the standardized single-channel\nfiles, runs the matching algorithm, moves aside any calibration file no raw\nchannel matched, resolves conflicts, writes the mapping files, and verifies\nthe result.\n\nReads the single-channel files from disk rather than taking them as data,\nbecause the mapping keys are those files' names and because this step\nrewrites that folder.\n\nArgs:\n    output_base: Root directory the calibration artifacts are written under.\n    single_channel_dir: Folder of standardized single-channel files.\n        Defaults to ``single_channel_calibration_files/`` under\n        *output_base*.\n    raw_configs_path: Path of the saved raw_file_configs.yaml. Defaults to\n        ``raw_file_configs/raw_file_configs.yaml`` under *output_base*.\n        Only consulted when *raw_file_configs* is not supplied.\n    raw_file_configs: The raw file configurations to map. When omitted they\n        are read from the saved raw_file_configs.yaml.\n    conflict_resolution: ``\"error\"`` raises a ValueError listing the\n        conflicts (default); ``\"interactive\"`` prompts for a choice, which\n        needs a terminal; ``\"report\"`` neither raises nor prompts, and\n        instead returns the conflicts on the ``conflicts`` key without\n        writing any mapping file.\n    calibration_choices: Optional ``{conflict_id: choice}`` for conflicts\n        from a previous run's ``conflicts``. A choice is the calibration\n        key to keep; a list of keys, or ``{\"average\": [keys]}``, to average\n        those candidates; or ``{\"merge\": [items]}`` to merge them EK80\n        style in priority order, where an item is a key or an\n        ``{\"average\": [keys]}``. An average or merge is written as a new\n        single-channel file. Applied in every mode before that mode's\n        handler runs.\n    keep_unused: If True, unused/rejected calibration files are moved to an\n        ``unused_calibration_files`` subfolder instead of being deleted.\n    tolerances: Per-field match tolerances, merged over\n        :data:`mapping_algorithm.DEFAULT_TOLERANCES` so a partial dict\n        widens only the fields it names. Widening one is a scientific\n        decision, not a convenience: a calibration that matches only under\n        a widened tolerance was not measured at the setting it is being\n        applied to. Every override is reported on the terminal.\n    unmapped_channels: The policy the step that consumes this mapping runs\n        with, ``\"warn\"`` or ``\"error\"``. Informational only: it changes\n        nothing about the matching, and only lets the provenance report\n        state what happened to an unmatched channel rather than listing\n        both possibilities. Wire it to the same value the consuming\n        extract_standardized_cal_params step uses.\n    cruise_id: Recorded in the provenance report when known.\n    record_author: Recorded as the author of any averaged or merged record.\n    short_filenames: If True, remap the returned dictionaries to compact\n        keys when they are not already the single-channel file names, and\n        give averaged and merged records compact keys.\n    verbose: If True, print progress information.\n\nReturns:\n    dict with keys:\n        - mapping_dict: {filename: {channel_id: cal_key, ...}, ...}\n        - calibration_dict: {cal_key: {param: value, ...}, ...}\n        - result: The MappingResult object from build_mapping.\n        - missing_params: Dict of calibration keys with missing required\n          parameters (empty dict means all present).\n        - unused_files: List of Path objects for calibration files not\n          referenced by the mapping, including the ones this run moved\n          aside (empty list means every calibration file matched a raw\n          channel).\n        - provenance: Per-channel account of what calibration was applied\n          over which stretch of the cruise, and why. JSON-safe, so a server\n          can hand it straight to a client.\n        - provenance_path: Where that report was written as YAML.\n        - single_channel_data: ``{\"channels\": [...]}``, the channels the\n          mapping was built from plus any averaged records, each carrying\n          its ``_calibration_file_key``. Every key in mapping_dict names\n          one of them.",
-            "line": 1835,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1835",
+            "doc": "Match each raw channel to its calibration data and save the mapping.\n\nLoads the raw file configurations and the standardized single-channel\nfiles, runs the matching algorithm, moves aside any calibration file no raw\nchannel matched, resolves conflicts, writes the mapping files, and verifies\nthe result.\n\nReads the single-channel files from disk rather than taking them as data,\nbecause the mapping keys are those files' names and because this step\nrewrites that folder.\n\nArgs:\n    output_base: Root directory the calibration artifacts are written under.\n    single_channel_dir: Folder of standardized single-channel files.\n        Defaults to ``single_channel_calibration_files/`` under\n        *output_base*.\n    raw_configs_path: Path of the saved raw_file_configs.yaml. Defaults to\n        ``raw_file_configs/raw_file_configs.yaml`` under *output_base*.\n        Only consulted when *raw_file_configs* is not supplied.\n    raw_file_configs: The raw file configurations to map. When omitted they\n        are read from the saved raw_file_configs.yaml.\n    conflict_resolution: ``\"error\"`` raises a ValueError listing the\n        conflicts (default); ``\"interactive\"`` prompts for a choice, which\n        needs a terminal; ``\"report\"`` neither raises nor prompts, and\n        instead returns the conflicts on the ``conflicts`` key without\n        writing any mapping file.\n    calibration_choices: Optional ``{conflict_id: choice}`` for conflicts\n        from a previous run's ``conflicts``. A choice is the calibration\n        key to keep; a list of keys, or ``{\"average\": [keys]}``, to average\n        those candidates; or ``{\"merge\": [items]}`` to merge them EK80\n        style in priority order, where an item is a key or an\n        ``{\"average\": [keys]}``. The sphere may differ between combined\n        candidates. An average or merge is written as a new\n        single-channel file. Applied in every mode before that mode's\n        handler runs.\n    keep_unused: If True, unused/rejected calibration files are moved to an\n        ``unused_calibration_files`` subfolder instead of being deleted.\n    tolerances: Per-field match tolerances, merged over\n        :data:`mapping_algorithm.DEFAULT_TOLERANCES` so a partial dict\n        widens only the fields it names. Widening one is a scientific\n        decision, not a convenience: a calibration that matches only under\n        a widened tolerance was not measured at the setting it is being\n        applied to. Every override is reported on the terminal.\n    unmapped_channels: The policy the step that consumes this mapping runs\n        with, ``\"warn\"`` or ``\"error\"``. Informational only: it changes\n        nothing about the matching, and only lets the provenance report\n        state what happened to an unmatched channel rather than listing\n        both possibilities. Wire it to the same value the consuming\n        extract_standardized_cal_params step uses.\n    cruise_id: Recorded in the provenance report when known.\n    record_author: Recorded as the author of any averaged or merged record.\n    short_filenames: If True, remap the returned dictionaries to compact\n        keys when they are not already the single-channel file names, and\n        give averaged and merged records compact keys.\n    verbose: If True, print progress information.\n\nReturns:\n    dict with keys:\n        - mapping_dict: {filename: {channel_id: cal_key, ...}, ...}\n        - calibration_dict: {cal_key: {param: value, ...}, ...}\n        - result: The MappingResult object from build_mapping.\n        - missing_params: Dict of calibration keys with missing required\n          parameters (empty dict means all present).\n        - unused_files: List of Path objects for calibration files not\n          referenced by the mapping, including the ones this run moved\n          aside (empty list means every calibration file matched a raw\n          channel).\n        - provenance: Per-channel account of what calibration was applied\n          over which stretch of the cruise, and why. JSON-safe, so a server\n          can hand it straight to a client.\n        - provenance_path: Where that report was written as YAML.\n        - single_channel_data: ``{\"channels\": [...]}``, the channels the\n          mapping was built from plus any averaged records, each carrying\n          its ``_calibration_file_key``. Every key in mapping_dict names\n          one of them.\n        - warnings: Warnings about the records averaged or merged, as\n          :func:`calibration_checks.combination_warnings` builds them.",
+            "line": 1905,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1905",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "build_calibration_mapping calibration match each raw channel to its calibration data and save the mapping files under mapping_files/. mark the step regenerate: always in a recipe. raw_file_configs the raw file configurations to map, normally from record_raw_file_configs. read from the saved raw_file_configs.yaml under output_base when omitted. mapping_dict maps each raw file's channels to their calibration key, keyed by filename then channel_id. feed to extract_standardized_cal_params. calibration_dict parsed standardized calibration data keyed by calibration key. holds the values themselves. feed to extract_standardized_cal_params. missing_params calibration keys mapped to the required parameters they are missing. an empty dict means every required parameter is present. unused_files names of single-channel calibration files the mapping does not reference, including ones this run moved aside. non-empty means a channel may have gone unmapped. provenance per-channel account of what calibration was applied over which stretch of the cruise, and why, as time segments with their settings and outcome. also written to mapping_files/calibration_provenance.yaml. provenance_path where the provenance report was written as yaml, under mapping_files/ in output_base. conflicts unresolved multiple-match conflicts, keyed by conflict id; only filled under conflict_resolution \"report\". non-empty means no mapping was written: pass choices as calibration_choices and run again. single_channel_data {\"channels\": [...]}, the standardized channels the mapping was built from plus any averaged or merged records. pass this to save_calibration_archive once an average or merge has been chosen. output_base root directory the calibration artifacts are written under. normally wired to initial_setup's calibration_output_dir. single_channel_dir folder of standardized single-channel files. defaults to single_channel_calibration_files/ under output_base. wire it to the standardization step's single_channel_dir output. raw_configs_path path of the saved raw_file_configs.yaml. defaults to raw_file_configs/raw_file_configs.yaml under output_base, and is only consulted when raw_file_configs is not supplied. conflict_resolution what to do when one raw channel matches several calibration files. \"error\" (default) lists the conflicts and stops. \"interactive\" prompts on the terminal. \"report\" returns them on the conflicts output and writes no mapping. calibration_choices maps a conflict id from a previous run's conflicts output to a choice: the key to keep; a list of keys, or {\"average\": [keys]}, to average; or {\"merge\": [items]} to merge fm calibrations ek80 style, an item being a key or an average. tolerances per-field match tolerances, merged over the defaults (1 hz for the frequencies, 1 w for transmit_power, 1e-6 s for transmit_duration_nominal). widening one applies a calibration measured at a different setting. unmapped_channels the unmapped_channels policy, \"warn\" or \"error\", of the step that extracts calibration parameters from this mapping. only labels the provenance report; unset says the outcome is decided downstream. cruise_id recorded in the provenance report when given. record_author recorded as the author of any record averaged or merged while resolving conflicts. when omitted, the combined calibrations' author is kept if they share one. keep_unused move calibration files no raw channel matched into unused_calibration_files/ instead of deleting them. they are the evidence when a channel comes out unmapped. short_filenames use compact calibration keys in the returned dictionaries and for averaged and merged records. match the setting the single-channel files were written with. verbose print the mapping summary, preview, and verification results. aa_si_calibration.calibration.build_calibration_mapping aa-si-calibration",
+      "search": "build_calibration_mapping calibration match each raw channel to its calibration data and save the mapping files under mapping_files/. mark the step regenerate: always in a recipe. raw_file_configs the raw file configurations to map, normally from record_raw_file_configs. read from the saved raw_file_configs.yaml under output_base when omitted. mapping_dict maps each raw file's channels to their calibration key, keyed by filename then channel_id. feed to extract_standardized_cal_params. calibration_dict parsed standardized calibration data keyed by calibration key. holds the values themselves. feed to extract_standardized_cal_params. missing_params calibration keys mapped to the required parameters they are missing. an empty dict means every required parameter is present. unused_files names of single-channel calibration files the mapping does not reference, including ones this run moved aside. non-empty means a channel may have gone unmapped. provenance per-channel account of what calibration was applied over which stretch of the cruise, and why, as time segments with their settings and outcome. also written to mapping_files/calibration_provenance.yaml. provenance_path where the provenance report was written as yaml, under mapping_files/ in output_base. conflicts unresolved multiple-match conflicts, keyed by conflict id; only filled under conflict_resolution \"report\". non-empty means no mapping was written: pass choices as calibration_choices and run again. single_channel_data {\"channels\": [...]}, the standardized channels the mapping was built from plus any averaged or merged records. pass this to save_calibration_archive once an average or merge has been chosen. warnings warnings about the records averaged or merged while resolving conflicts. empty when nothing was combined or nothing stood out. output_base root directory the calibration artifacts are written under. normally wired to initial_setup's calibration_output_dir. single_channel_dir folder of standardized single-channel files. defaults to single_channel_calibration_files/ under output_base. wire it to the standardization step's single_channel_dir output. raw_configs_path path of the saved raw_file_configs.yaml. defaults to raw_file_configs/raw_file_configs.yaml under output_base, and is only consulted when raw_file_configs is not supplied. conflict_resolution what to do when one raw channel matches several calibration files. \"error\" (default) lists the conflicts and stops. \"interactive\" prompts on the terminal. \"report\" returns them on the conflicts output and writes no mapping. calibration_choices maps a conflict id from a previous run's conflicts output to a choice: the key to keep; a list of keys, or {\"average\": [keys]}, to average; or {\"merge\": [items]} to merge fm calibrations ek80 style, an item being a key or an average. tolerances per-field match tolerances, merged over the defaults (1 hz for the frequencies, 1 w for transmit_power, 1e-6 s for transmit_duration_nominal). widening one applies a calibration measured at a different setting. unmapped_channels the unmapped_channels policy, \"warn\" or \"error\", of the step that extracts calibration parameters from this mapping. only labels the provenance report; unset says the outcome is decided downstream. cruise_id recorded in the provenance report when given. record_author recorded as the author of any record averaged or merged while resolving conflicts. when omitted, the combined calibrations' author is kept if they share one. keep_unused move calibration files no raw channel matched into unused_calibration_files/ instead of deleting them. they are the evidence when a channel comes out unmapped. short_filenames use compact calibration keys in the returned dictionaries and for averaged and merged records. match the setting the single-channel files were written with. verbose print the mapping summary, preview, and verification results. aa_si_calibration.calibration.build_calibration_mapping aa-si-calibration",
       "notes": "Loads the raw file configurations and the standardized single-channel files, runs the matching algorithm, moves aside any calibration file no raw channel matched, resolves conflicts, writes mapping_files/channel_mapping.yaml, calibration_configurations.yaml and calibration_provenance.yaml, and verifies the result.\nReads the single-channel files from disk rather than taking them as data. The mapping keys are those files' names, which only the on-disk loader attaches, and this step rewrites that folder.\nregenerate: always is needed because the step's real product is the files on disk, and a hand-deleted single-channel file cannot change a cache key computed before the run, so a cache hit would return the dictionaries without re-reading the folder. The step is cheap: a few small local YAML reads and the matcher.",
       "used_by": [
         {
@@ -1379,14 +1391,14 @@
             "qualname": "build_range_grid",
             "signature": "build_range_grid(ds_Sv: xarray.core.dataset.Dataset, spacing_m: float, max_range_m: float | None = None, range_var: str = 'echo_range') -> xarray.core.dataarray.DataArray",
             "doc": "Build a uniformly spaced range grid to resample every channel onto.\n\n``echopype.commongrid.resample_to_geometry`` takes its target geometry as a\nDataArray rather than a number, so a recipe cannot express one in a params\nblock.  This produces that array, letting a step supply the grid as a wired\ninput.\n\nTwo things follow from choosing the spacing.  A multi-frequency sonar can\nsample each channel at a different interval, so putting them all on one\ngrid is what makes sample-level arithmetic across channels valid.  And\nsince the grid sets the range axis length, coarsening it is the lever on\nthe cost of anything that scales with pings times range samples.\n\nArgs:\n    ds_Sv: Calibrated Sv dataset supplying the range extent to cover.\n    spacing_m: Distance between adjacent target samples, in metres.\n    max_range_m: Deepest range to cover. Defaults to the deepest finite\n        value in ``range_var``. Capping it below the data's own extent\n        drops the samples past it, which is worth doing when the sonar\n        recorded well past anything of interest.\n    range_var: Meter-valued variable describing the source geometry.\n\nReturns:\n    Target ranges in metres on a ``range_sample`` dimension, named\n    ``echo_range``, ready to pass as ``target_grid``.\n\nRaises:\n    ValueError: If spacing_m is not positive, range_var holds no finite\n        values, or max_range_m is below the first sample.",
-            "line": 940,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L940",
+            "line": 1468,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1468",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -1600,14 +1612,14 @@
             "qualname": "combine_masks",
             "signature": "combine_masks(masks, mode='and')",
             "doc": "Combine a list of boolean masks using logical AND or OR.",
-            "line": 2267,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2267",
+            "line": 2795,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2795",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -1713,14 +1725,14 @@
             "qualname": "combine_raw_stores",
             "signature": "combine_raw_stores(raw_stores, ping_time_chunk=1000)",
             "doc": "Combine per-file stores or in-memory EchoData objects into a single EchoData.\n\nArgs:\n    raw_stores: List of store path strings (zarr/netcdf) produced by\n        ``read_raw_files_to_stores``, or a list of in-memory EchoData\n        objects (for ``intermediate_format=\"none\"`` mode).\n\n        A **list of such lists** is also accepted and flattened one level.\n        That is the shape a ``collect`` fan-in produces when the read step\n        is parallelized with ``map_over``: each mapped instance reads one\n        raw file and returns a one-element list, so the collected value is\n        ``[[store_0], [store_1], ...]``. Accepting both shapes lets the same\n        recipe step serve the whole-survey and per-file-parallel forms.\n        Order is preserved, which matters because ``ep.combine_echodata``\n        expects its inputs in time order.\n    ping_time_chunk: Target chunk length along ``ping_time`` for the combined\n        object (default: ``DEFAULT_PING_TIME_CHUNK``).  Controls the chunking\n        of the downstream zarr checkpoint.\n\nReturns:\n    EchoData: Combined EchoData object (lazily backed for file-based inputs).",
-            "line": 3221,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3221",
+            "line": 3749,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3749",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -1936,7 +1948,7 @@
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -2403,14 +2415,14 @@
             "qualname": "compute_transducer_depth",
             "signature": "compute_transducer_depth(echodata, ds_Sv, datum_correction_m=0.0, use_heave=True, heave_sign=1.0, interp_method='linear')",
             "doc": "Per-ping transducer depth (m below surface) from the EK Platform group.\n\nReads the Platform group directly rather than going through echopype's own\nplatform vertical offsets, which get the sign wrong on both EK families for\ndifferent reasons. Pass the result to ``add_depth`` as ``depth_offset``.\n\nOn an EK80 drop keel vessel the transducers ride on a retractable keel and\n``drop_keel_offset`` records how far it was lowered, while the\n``transducer_offset_z`` and ``water_level`` fields\n``add_depth(use_platform_vertical_offsets=True)`` reads are left at zero;\nechopype carries ``drop_keel_offset`` for provenance and never reads it.\nAn EK60 file has no ``drop_keel_offset`` at all, and echopype maps the ER60\nper-ping transducer depth into ``water_level``, which its formula then\nsubtracts: the transducer comes out above the water surface, and every\ndepth is short by twice the draft.\n\nThe static position is per file and heave is per ping, giving\n``static offset + datum_correction_m + heave_sign * vertical_offset``.\nHeave is interpolated onto ``ds_Sv``'s ping_time here so that add_depth\npasses the result straight through instead of resampling it again with\nnearest neighbour.\n\nArgs:\n    echodata (EchoData): Source EchoData supplying the Platform group.\n    ds_Sv (xr.Dataset): Sv dataset supplying the target ``ping_time``.\n    datum_correction_m (float): Metres added to ``drop_keel_offset`` to\n        reach depth below the water surface, for when the recorded offset\n        is measured from a hull datum rather than the waterline. Positive\n        pushes the transducer deeper.\n    use_heave (bool): Add the per-ping ``vertical_offset`` (heave) term.\n        False holds the static keel depth on every ping.\n    heave_sign (float): Sign applied to ``vertical_offset``. The default\n        ``1.0`` was determined empirically on HB2407 (EK80, Henry B.\n        Bigelow) by correlating raw heave against the hand-verified EVL\n        seabed line: combining EVL depth with a heave_sign=+1 transducer\n        depth left a residual std of 0.14 m against 0.75 m for -1.0, a\n        5x difference (see AA-SI_recipe_manager/example_recipes/HB2407).\n        echopype's own platform-vertical-offsets formula uses -1.0, but\n        that formula is referenced from transducer_offset_z/water_level\n        (a hull datum), not drop_keel_offset, so there is no reason to\n        expect the same sign to carry over — re-verify on new\n        vessels/instrument setups the same way rather than assuming.\n    interp_method (str): Interpolation used to put heave on ``ping_time``.\n\nReturns:\n    xr.DataArray: Transducer depth in metres, dims ``(\"ping_time\",)``,\n    named ``transducer_depth``.",
-            "line": 1317,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1317",
+            "line": 1845,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1845",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -2516,14 +2528,14 @@
             "qualname": "create_frequency_mask",
             "signature": "create_frequency_mask(ds_Sv, frequencies_to_mask=None)",
             "doc": "Create a boolean mask that excludes selected frequency channels.\n\nThe decision is one boolean per channel. It is combined with a lazy\nall-true template rather than broadcast directly, because\n``broadcast_like`` against a dask-backed Sv returns a *numpy* array of the\nfull three-dimensional shape: a handful of booleans materialized into tens\nof megabytes, which then travels by value inside every downstream dask\ngraph and back to the client for every mapped instance.",
-            "line": 2239,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2239",
+            "line": 2767,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2767",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -2646,14 +2658,14 @@
             "qualname": "create_seafloor_mask",
             "signature": "create_seafloor_mask(ds_Sv, seafloor_depth, seafloor_buffer_m=0.0, range_var=None)",
             "doc": "Create a boolean mask that keeps samples above the detected seafloor.\n\nThe comparison is metres-vs-metres at every ``(channel, ping_time,\nrange_sample)`` cell. Both sides of the comparison must use the same\nvertical reference. ``range_var`` selects which meter-valued variable on\n``ds_Sv`` to compare against:\n\n* ``\"depth\"`` (metres below surface) — pair with a surface-referenced\n  ``seafloor_depth`` line.\n* ``\"echo_range\"`` (metres along beam from transducer) — pair with a\n  transducer-referenced ``seafloor_depth`` line.\n\nWhen ``range_var`` is ``None`` (default), it auto-selects ``\"depth\"`` if\nthat variable is present on ``ds_Sv`` (i.e., ``add_depth`` was run),\notherwise falls back to ``\"echo_range\"``.",
-            "line": 2204,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2204",
+            "line": 2732,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2732",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -2759,14 +2771,14 @@
             "qualname": "create_surface_mask",
             "signature": "create_surface_mask(ds_Sv, surface_depth_m=0.0)",
             "doc": "Create a boolean mask that excludes surface interference.",
-            "line": 2234,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2234",
+            "line": 2762,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2762",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -3033,14 +3045,14 @@
             "qualname": "crop_range_samples",
             "signature": "crop_range_samples(ds_Sv: xarray.core.dataset.Dataset, max_range_m: float | None = None, outlier_sigma: float | None = None, outlier_margin: float = 1.5, drop_trailing_all_nan: bool = True, data_var: str = 'Sv', range_var: str = 'echo_range') -> xarray.core.dataset.Dataset",
             "doc": "Trim trailing range samples that carry no data.\n\nA raw file records to the sonar's configured range, so after seafloor\nmasking the deep end of ``range_sample`` is entirely NaN.  Those samples\nstill cost memory and time in every downstream step, and they widen the\nbinned cell grid that :func:`compute_per_cell_statistics` and\n``compute_MVBS`` build, so trimming them once is worth a step of its own.\n\nRun this survey-wide, after the per-file datasets have been merged.  The\ntrim point is a property of the whole survey, and cropping per file would\nleave the segments with different ``range_sample`` lengths, which the\nping_time concatenation resolves by padding the short ones back out with\nNaN.\n\nThree criteria are available and compose: whichever are active are each\nturned into a candidate cut and the shallowest wins.\n\n* *outlier_sigma* rejects anomalous pings, then crops to the deepest\n  **retained** ping.  A single glitch ping reaching far past the seafloor\n  otherwise holds the whole range axis open, which is what defeats\n  *drop_trailing_all_nan*.  The threshold is deliberately generous, so\n  uncommon-but-real depths survive and only wild outliers are cut.\n* *max_range_m* is a hard ceiling, applied whether or not samples above it\n  hold data.\n* *drop_trailing_all_nan* is the lossless fallback when no outlier test is\n  requested.\n\nArgs:\n    ds_Sv: Dataset to crop.\n    max_range_m: Hard ceiling in metres.  Range samples whose shallowest\n        *range_var* across pings exceeds this are dropped, whether or not\n        they hold data, so a ceiling below the deepest echo of interest\n        discards it.  Combines with the other criteria; None disables it.\n    outlier_sigma: Standard deviations above the mean, over the per-ping\n        deepest finite sample, at which a ping becomes a candidate\n        outlier.  None disables outlier rejection.\n    outlier_margin: Multiplier applied to ``mean + outlier_sigma * sd`` to\n        get the reject threshold.  Raise it to flag fewer pings, lower it\n        to flag more.  Only used when *outlier_sigma* is set.\n    drop_trailing_all_nan: Crop to one past the deepest range sample\n        holding a finite *data_var* value anywhere in the dataset.\n        Lossless.  Ignored when *outlier_sigma* is set.  With this False\n        and both other criteria unset the dataset is returned unchanged.\n    data_var: Variable inspected for finite values.\n    range_var: Variable supplying each sample's range in metres.\n\nReturns:\n    xr.Dataset: *ds_Sv* sliced along ``range_sample``.\n\nRaises:\n    ValueError: If *data_var* holds no finite values, if *max_range_m*\n        excludes every range sample, or if outlier rejection would flag\n        every ping.",
-            "line": 798,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L798",
+            "line": 1326,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1326",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -3175,14 +3187,14 @@
             "qualname": "detect_seafloor",
             "signature": "detect_seafloor(ds_Sv=None, echodata=None, channel=None, min_valid_depth_m=10.0)",
             "doc": "Detect seafloor depth and return a 1-D ``(ping_time,)`` DataArray.\n\nThe returned line is in metres. Its vertical reference depends on whether\n``ds_Sv`` has been passed through ``echopype.consolidate.add_depth``:\n\n* If ``ds_Sv`` contains a ``depth`` variable, the line is **surface\n  referenced** (metres below surface) so it can be compared directly\n  against ``ds_Sv['depth']`` in :func:`create_seafloor_mask`.\n* Otherwise the line is **transducer referenced** (metres along the beam\n  from the transducer face), matching ``ds_Sv['echo_range']``.",
-            "line": 1443,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1443",
+            "line": 1971,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1971",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -3797,7 +3809,7 @@
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -3915,16 +3927,16 @@
         {
           "key": "default",
           "default": true,
-          "callable_path": "echopype.consolidate.add_splitbeam_angle",
+          "callable_path": "aa_si_utils.utils.add_splitbeam_angle",
           "version": null,
           "tested_versions": [],
           "setup": null,
           "teardown": null,
           "dependency": {
-            "name": "echopype",
-            "version": ">=0.6.0",
-            "source": "pypi",
-            "url": null
+            "name": "aa-si-utils",
+            "version": ">=0.1.0",
+            "source": "git",
+            "url": "https://github.com/BLayman-NOAA/AA-SI_Utils.git"
           },
           "param_map": [
             {
@@ -3939,25 +3951,25 @@
             }
           ],
           "source": {
-            "callable_path": "echopype.consolidate.add_splitbeam_angle",
+            "callable_path": "aa_si_utils.utils.add_splitbeam_angle",
             "resolved": true,
-            "module": "echopype.consolidate.api",
+            "module": "aa_si_utils.utils",
             "qualname": "add_splitbeam_angle",
-            "signature": "add_splitbeam_angle(source_Sv: Union[xarray.core.dataset.Dataset, str, pathlib.Path], echodata: Union[echopype.echodata.echodata.EchoData, str, pathlib.Path], waveform_mode: str, encode_mode: str, pulse_compression: bool = False, storage_options: dict = {}, to_disk: bool = True, drop_last_hanning_zero: bool = False) -> xarray.core.dataset.Dataset",
-            "doc": "Add split-beam (alongship/athwartship) angles into the Sv dataset.\nThis function calculates the alongship/athwartship angle using data stored\nin the Sonar/Beam_groupX groups of an EchoData object.\n\nIn cases when angle data does not already exist or cannot be computed from the data,\nan error is issued and no angle variables are added to the dataset.\n\nParameters\n----------\nsource_Sv: xr.Dataset or str or pathlib.Path\n    The Sv Dataset or path to a file containing the Sv Dataset,\n    to which the split-beam angles will be added\nechodata: EchoData or str or pathlib.Path\n    An ``EchoData`` object or path to a file containing the ``EchoData``\n    object holding the raw data\nwaveform_mode : {\"CW\", \"BB\"}\n    Type of transmit waveform\n\n    - ``\"CW\"`` for narrowband transmission,\n      returned echoes recorded either as complex or power/angle samples\n    - ``\"BB\"`` for broadband transmission,\n      returned echoes recorded as complex samples\n\nencode_mode : {\"complex\", \"power\"}\n    Type of encoded return echo data\n\n    - ``\"complex\"`` for complex samples\n    - ``\"power\"`` for power/angle samples, only allowed when\n      the echosounder is configured for narrowband transmission\npulse_compression: bool, False\n    Whether pulse compression should be used (only valid for\n    ``waveform_mode=\"BB\"`` and ``encode_mode=\"complex\"``)\nstorage_options: dict, default={}\n    Any additional parameters for the storage backend, corresponding to the\n    path provided for ``source_Sv``\nto_disk: bool, default=True\n    If ``False``, ``to_disk`` with split-beam angles added will be returned.\n    ``to_disk=True`` is useful when ``source_Sv`` is a path and\n    users only want to write the split-beam angle data to this path.\n\ndrop_last_hanning_zero: bool, default False\n    If true, uses the pyEcholab implementation of dropping the hanning window's\n    last index value (which is zero). Else, follows the CRIMAC implementation and\n    keeps the last zero. This is here for CI test purposes.\n\nReturns\n-------\nxr.Dataset or None\n    If ``to_disk=False``, nothing will be returned.\n    If ``to_disk=True``, either the input dataset ``source_Sv``\n    or a lazy-loaded Dataset (from the path ``source_Sv``)\n    with split-beam angles added will be returned.\n\n\nRaises\n------\nValueError\n    If ``echodata`` has a sonar model that is not analogous to either EK60 or EK80\nValueError\n    If the input ``source_Sv`` does not have a ``channel`` dimension\nValueError\n    If ``source_Sv`` does not have appropriate dimension lengths in\n    comparison to ``echodata`` data\nValueError\n    If the provided ``waveform_mode``, ``encode_mode``, and ``pulse_compression`` are not valid\nNotImplementedError\n    If an unknown ``beam_type`` is encountered during the split-beam calculation\n\nNotes\n-----\nSplit-beam angle data potentially exist for the Simrad EK60 or EK80 echosounders\nwith split-beam transducers and configured to store angle data (along with power samples)\nor store raw complex samples.\n\nIn most cases where the type of samples collected by the echosounder (power/angle\nsamples or complex samples) and the transmit waveform (broadband or narrowband)\nare identical across all channels, the channels existing in ``source_Sv`` and `\n`echodata`` will be identical. If this is not the case, only angle data corresponding\nto channels existing in ``source_Sv`` will be added.",
-            "line": 345,
-            "github_url": "https://github.com/OSOceanAcoustics/echopype/blob/v0.11.1/echopype/consolidate/api.py#L345",
-            "repo": "OSOceanAcoustics/echopype",
-            "ref": "v0.11.1",
-            "repo_relative_path": "echopype/consolidate/api.py",
-            "origin": "metadata",
-            "installed_version": "0.11.1",
-            "note": null
+            "signature": "add_splitbeam_angle(source_Sv: xarray.core.dataset.Dataset, echodata, waveform_mode: str = 'CW', encode_mode: str = 'power', pulse_compression: bool = False, to_disk: bool = False, drop_last_hanning_zero: bool = False) -> xarray.core.dataset.Dataset",
+            "doc": "Add split-beam angles to an Sv dataset with echopype.\n\n``echopype.consolidate.add_splitbeam_angle`` reads the four angle\ncalibration parameters from ``source_Sv``. A calibration that set one of\nthem on some channels only leaves None on the others, which makes echopype\nfail with a ``TypeError`` deep inside the computation, so each is checked\nfirst and a None is reported by parameter and channel. NaN is left to\nechopype, which gives NaN angles for it, as for a single-beam channel.\n\nArgs:\n    source_Sv: Sv dataset holding the angle calibration parameters.\n    echodata: The raw file's EchoData.\n    waveform_mode: ``\"CW\"`` or ``\"BB\"``.\n    encode_mode: ``\"power\"`` or ``\"complex\"``.\n    pulse_compression: Pulse-compress broadband complex samples.\n    to_disk: Write the angles back when ``source_Sv`` is a path.\n    drop_last_hanning_zero: echopype's broadband compatibility option.\n\nReturns:\n    xr.Dataset: ``source_Sv`` with ``angle_alongship`` and\n    ``angle_athwartship``.\n\nRaises:\n    ValueError: If an angle parameter is None on some channel.",
+            "line": 440,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L440",
+            "repo": "BLayman-NOAA/AA-SI_Utils",
+            "ref": "main",
+            "repo_relative_path": "src/aa_si_utils/utils.py",
+            "origin": "git",
+            "installed_version": "0.1.0",
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "ep_add_splitbeam_angle consolidate add split-beam ``angle_alongship`` and ``angle_athwartship`` variables to an sv dataset using echopype. needed before the \"blackwell\" and phase seafloor detectors. ds_sv calibrated sv dataset, typically after ``ep_add_depth``. echodata source echodata object containing split-beam samples. ds_sv input sv dataset with ``angle_alongship`` and ``angle_athwartship`` variables added. waveform_mode transmit waveform mode. use ``cw`` for narrowband ek60/ek80 power/angle data, or ``bb`` for broadband complex samples. encode_mode return echo encoding mode. use ``power`` for ek60/ek80 power/angle data, or ``complex`` for complex samples. pulse_compression whether to pulse-compress broadband complex samples. only valid for ``waveform_mode: bb`` and ``encode_mode: complex``. to_disk write split-beam angles back to disk when ``ds_sv`` is a path. keep false for in-memory recipe execution. drop_last_hanning_zero echopype compatibility option for broadband pulse compression. usually leave false. echopype.consolidate.add_splitbeam_angle echopype",
-      "notes": "This step is echopype.consolidate.add_splitbeam_angle called directly, so the angle computation and its parameters are echopype's. The angles are added on ``(channel, ping_time, range_sample)`` when the source EchoData contains split-beam angle data.\nThe Blackwell detector thresholds the per-sample split-beam angle fields. Calibration parameters such as ``angle_offset_alongship`` are used by echopype to compute these variables, but they are not themselves the angle fields the detector consumes.",
+      "search": "ep_add_splitbeam_angle consolidate add split-beam ``angle_alongship`` and ``angle_athwartship`` variables to an sv dataset using echopype. needed before the \"blackwell\" and phase seafloor detectors. ds_sv calibrated sv dataset, typically after ``ep_add_depth``. echodata source echodata object containing split-beam samples. ds_sv input sv dataset with ``angle_alongship`` and ``angle_athwartship`` variables added. waveform_mode transmit waveform mode. use ``cw`` for narrowband ek60/ek80 power/angle data, or ``bb`` for broadband complex samples. encode_mode return echo encoding mode. use ``power`` for ek60/ek80 power/angle data, or ``complex`` for complex samples. pulse_compression whether to pulse-compress broadband complex samples. only valid for ``waveform_mode: bb`` and ``encode_mode: complex``. to_disk write split-beam angles back to disk when ``ds_sv`` is a path. keep false for in-memory recipe execution. drop_last_hanning_zero echopype compatibility option for broadband pulse compression. usually leave false. aa_si_utils.utils.add_splitbeam_angle aa-si-utils",
+      "notes": "This step calls echopype.consolidate.add_splitbeam_angle, so the angle computation and its parameters are echopype's. It first checks that none of the four angle calibration parameters in ``ds_Sv`` is None on a channel and names the parameter and channel when one is. The angles are added on ``(channel, ping_time, range_sample)`` when the source EchoData contains split-beam angle data.\nThe Blackwell detector thresholds the per-sample split-beam angle fields. Calibration parameters such as ``angle_offset_alongship`` are used by echopype to compute these variables, but they are not themselves the angle fields the detector consumes.",
       "used_by": [
         {
           "recipe": "hb1603-survey-echogram-pyramid",
@@ -4351,6 +4363,17 @@
           "constraints": {},
           "fingerprint_mode": "off",
           "notes": null
+        },
+        {
+          "name": "omit_unset",
+          "type": "bool",
+          "units": null,
+          "description": "Leave out of cal_params every parameter the calibration gives no value for on any channel, so compute_sv uses the value the raw file records. Set true before ep_add_splitbeam_angle on EK80 data.",
+          "default": false,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": "An EK80 calibration file reports no angle sensitivity. Passed on as None it ends up in the Sv dataset, where echopype's split-beam angle step fails on it. False (default) returns every parameter, unset or not."
         }
       ],
       "implementations": [
@@ -4388,20 +4411,20 @@
             "resolved": true,
             "module": "aa_si_calibration.calibration",
             "qualname": "extract_standardized_calibration_parameters",
-            "signature": "extract_standardized_calibration_parameters(calibration_dict, mapping_dict, filename=None, echodata=None, raw_file_path=None, unmapped_channels='warn', output_logs_folder=None, waveform_mode=None, encode_mode=None)",
-            "doc": "Extract standardized calibration parameters in the comparison format.\n\nReverses the per-channel standardized format stored in *calibration_dict*\nback into the ``(cal_params, env_params, other_params)`` structure used by\n:func:`comparison.run_full_calibration_comparison` and\n:func:`print_calibration_values`, and accepted by\n``echopype.calibrate.compute_Sv``.\n\nThis is the inverse of\n:func:`standardized_file_lib.convert_params_to_standardized_names`.\n\nWhen any channel's calibration is frequency dependent (FM, with several\nfrequency points), each per-frequency parameter is returned as an\n``xr.DataArray`` with dims ``(cal_channel_id, cal_frequency)``, the form\nechopype interpolates at each ping's centre frequency. A channel whose\ncentre frequency falls outside the bands its calibration covers is\nreported on the terminal, since echopype then interpolates across a gap\nthat may be a sphere null. An FM record's single equivalent beam angle,\nbeam width or angle sensitivity is its value at the nominal transducer\nfrequency, and is carried across the band as echopype carries its own,\nbecause echopype uses a supplied value as given. Parameters with one value\nper channel and no FM channel stay lists.\n\nArgs:\n    calibration_dict: ``{cal_key: {standardized_param: value, …}, …}``\n        as returned by :func:`generate_standardized_cal_mapping`.\n    mapping_dict: ``{filename: {channel_id: cal_key, …}, …}``\n        as returned by :func:`generate_standardized_cal_mapping`.\n    filename: Raw filename whose channels to extract.  If *None*, the\n        first filename in *mapping_dict* is used.\n    echodata: Optional EchoData object.  If provided, channel ordering\n        is taken from the beam group echopype will calibrate, to\n        guarantee alignment with echopype arrays.\n    raw_file_path: Optional full or relative path to a raw file; its\n        basename is used as *filename* when *filename* is not given\n        directly. Convenience for callers (e.g. a per-file recipe step)\n        that only have the raw file's path, not its bare name as it\n        appears in *mapping_dict*.\n    unmapped_channels: What to do about a channel the mapping does not\n        cover. ``\"warn\"`` (the default) reports it on the terminal and\n        falls back to the values the raw file itself records, which is what\n        echopype would calibrate that channel with given no calibration\n        file at all. ``\"error\"`` raises instead. The fallback needs\n        *echodata*; without it a warn run raises the same way an error run\n        would.\n    output_logs_folder: Where the fallback writes its calibration flags.\n        A temporary folder is used when omitted, which is usually what a\n        per-file recipe step wants: several files reading the fallback at\n        once would otherwise race on one flags file.\n    waveform_mode: The ``waveform_mode`` the Sv step passes to echopype,\n        ``\"CW\"`` or ``\"BB\"``. Selects the beam group whose channels are\n        extracted, which matters for an EK80 file that mixes CW and FM\n        channels: echopype calibrates one beam group at a time and needs\n        parameters for exactly its channels. When None, the first beam\n        group is used. Needs *echodata*.\n    encode_mode: The ``encode_mode`` the Sv step passes to echopype,\n        ``\"complex\"`` or ``\"power\"``. Given with *waveform_mode* or not\n        at all.\n\nReturns:\n    dict with keys ``cal_params``, ``env_params``, ``other_params``.\n    ``other_params[\"unmapped_channels\"]`` names the channels that fell back\n    to the file's own values, empty when the mapping covered every channel.\n\nRaises:\n    ValueError: For an unknown *unmapped_channels* mode, a channel the\n        mapping does not cover when there is no fallback (``\"error\"``\n        mode, no *echodata*, a broadband extraction, whose stored values\n        are CW only, or a channel outside the first beam group, which is\n        the only one the stored values are read from), *waveform_mode*\n        or *encode_mode* given without the other, or *waveform_mode*\n        without *echodata*.",
-            "line": 474,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L474",
+            "signature": "extract_standardized_calibration_parameters(calibration_dict, mapping_dict, filename=None, echodata=None, raw_file_path=None, unmapped_channels='warn', output_logs_folder=None, waveform_mode=None, encode_mode=None, omit_unset=False)",
+            "doc": "Extract standardized calibration parameters in the comparison format.\n\nReverses the per-channel standardized format stored in *calibration_dict*\nback into the ``(cal_params, env_params, other_params)`` structure used by\n:func:`comparison.run_full_calibration_comparison` and\n:func:`print_calibration_values`, and accepted by\n``echopype.calibrate.compute_Sv``.\n\nThis is the inverse of\n:func:`standardized_file_lib.convert_params_to_standardized_names`.\n\nWhen any channel's calibration is frequency dependent (FM, with several\nfrequency points), each per-frequency parameter is returned as an\n``xr.DataArray`` with dims ``(cal_channel_id, cal_frequency)``, the form\nechopype interpolates at each ping's centre frequency. A channel whose\ncentre frequency falls outside the bands its calibration covers is\nreported on the terminal, since echopype then interpolates across a gap\nthat may be a sphere null. An FM record's single equivalent beam angle,\nbeam width or angle sensitivity is its value at the nominal transducer\nfrequency, and is carried across the band as echopype carries its own,\nbecause echopype uses a supplied value as given. Parameters with one value\nper channel and no FM channel stay lists.\n\nArgs:\n    calibration_dict: ``{cal_key: {standardized_param: value, …}, …}``\n        as returned by :func:`generate_standardized_cal_mapping`.\n    mapping_dict: ``{filename: {channel_id: cal_key, …}, …}``\n        as returned by :func:`generate_standardized_cal_mapping`.\n    filename: Raw filename whose channels to extract.  If *None*, the\n        first filename in *mapping_dict* is used.\n    echodata: Optional EchoData object.  If provided, channel ordering\n        is taken from the beam group echopype will calibrate, to\n        guarantee alignment with echopype arrays.\n    raw_file_path: Optional full or relative path to a raw file; its\n        basename is used as *filename* when *filename* is not given\n        directly. Convenience for callers (e.g. a per-file recipe step)\n        that only have the raw file's path, not its bare name as it\n        appears in *mapping_dict*.\n    unmapped_channels: What to do about a channel the mapping does not\n        cover. ``\"warn\"`` (the default) reports it on the terminal and\n        falls back to the values the raw file itself records, which is what\n        echopype would calibrate that channel with given no calibration\n        file at all. ``\"error\"`` raises instead. The fallback needs\n        *echodata*; without it a warn run raises the same way an error run\n        would.\n    output_logs_folder: Where the fallback writes its calibration flags.\n        A temporary folder is used when omitted, which is usually what a\n        per-file recipe step wants: several files reading the fallback at\n        once would otherwise race on one flags file.\n    waveform_mode: The ``waveform_mode`` the Sv step passes to echopype,\n        ``\"CW\"`` or ``\"BB\"``. Selects the beam group whose channels are\n        extracted, which matters for an EK80 file that mixes CW and FM\n        channels: echopype calibrates one beam group at a time and needs\n        parameters for exactly its channels. When None, the first beam\n        group is used. Needs *echodata*.\n    encode_mode: The ``encode_mode`` the Sv step passes to echopype,\n        ``\"complex\"`` or ``\"power\"``. Given with *waveform_mode* or not\n        at all.\n    omit_unset: Leave out of ``cal_params`` every parameter the\n        calibration gives no value for on any channel, so echopype uses\n        the value the raw file records. An EK80 calibration file reports\n        no angle sensitivity, and a None passed on in its place ends up in\n        the Sv dataset, where echopype's split-beam angle step fails on\n        it. False (the default) returns every parameter, unset or not.\n        A parameter with a value on some channels and none on others is\n        returned as it is either way, and reported on the terminal.\n\nReturns:\n    dict with keys ``cal_params``, ``env_params``, ``other_params``.\n    ``other_params[\"unmapped_channels\"]`` names the channels that fell back\n    to the file's own values, empty when the mapping covered every channel.\n\nRaises:\n    ValueError: For an unknown *unmapped_channels* mode, a channel the\n        mapping does not cover when there is no fallback (``\"error\"``\n        mode, no *echodata*, a broadband extraction, whose stored values\n        are CW only, or a channel outside the first beam group, which is\n        the only one the stored values are read from), *waveform_mode*\n        or *encode_mode* given without the other, or *waveform_mode*\n        without *echodata*.",
+            "line": 511,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L511",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "extract_standardized_cal_params calibration extract calibration parameters (gain, sa-correction, eba) and environmental parameters (sound speed, absorption) from standardized calibration files, cross-referenced against the echodata object for channel alignment. calibration_dict parsed standardized calibration data keyed by calibration key, from generate_standardized_cal_mapping. holds the values themselves. mapping_dict raw channel to calibration key mapping, from generate_standardized_cal_mapping. says which entry of calibration_dict belongs to each channel of each file. echodata echodata whose channels the outputs are keyed by, normally from combine_raw_files, so they pass straight to compute_sv. cal_params calibration parameters (gain_correction, sa_correction, eba, beam widths and angle offsets), one value per channel, or per channel and frequency for fm calibrations. env_params environmental parameters keyed by channel (sound_speed, sound_absorption) other_params other calibration metadata by channel and source file. its unmapped_channels entry names channels that fell back to the raw file's own values; empty when the mapping covered every channel. raw_file_path raw file whose mapping to use, matched by basename. wire to ${_item} in a per-file chain. unset uses the first file in the survey, which suits whole-survey recipes. unmapped_channels what to do with a channel no calibration file matched. \"warn\" (default) reports it and uses the values the raw file records. \"error\" stops the run. output_logs_folder where the fallback writes its calibration flags. unset uses a temporary folder. waveform_mode the waveform_mode compute_sv uses, \"cw\" or \"bb\". selects which beam group's channels are extracted, for ek80 files mixing cw and fm. unset uses the first beam group. encode_mode the encode_mode the compute_sv step passes to echopype, \"complex\" or \"power\". set it together with waveform_mode, or leave both unset. aa_si_calibration.calibration.extract_standardized_calibration_parameters aa-si-calibration",
+      "search": "extract_standardized_cal_params calibration extract calibration parameters (gain, sa-correction, eba) and environmental parameters (sound speed, absorption) from standardized calibration files, cross-referenced against the echodata object for channel alignment. calibration_dict parsed standardized calibration data keyed by calibration key, from generate_standardized_cal_mapping. holds the values themselves. mapping_dict raw channel to calibration key mapping, from generate_standardized_cal_mapping. says which entry of calibration_dict belongs to each channel of each file. echodata echodata whose channels the outputs are keyed by, normally from combine_raw_files, so they pass straight to compute_sv. cal_params calibration parameters (gain_correction, sa_correction, eba, beam widths and angle offsets), one value per channel, or per channel and frequency for fm calibrations. env_params environmental parameters keyed by channel (sound_speed, sound_absorption) other_params other calibration metadata by channel and source file. its unmapped_channels entry names channels that fell back to the raw file's own values; empty when the mapping covered every channel. raw_file_path raw file whose mapping to use, matched by basename. wire to ${_item} in a per-file chain. unset uses the first file in the survey, which suits whole-survey recipes. unmapped_channels what to do with a channel no calibration file matched. \"warn\" (default) reports it and uses the values the raw file records. \"error\" stops the run. output_logs_folder where the fallback writes its calibration flags. unset uses a temporary folder. waveform_mode the waveform_mode compute_sv uses, \"cw\" or \"bb\". selects which beam group's channels are extracted, for ek80 files mixing cw and fm. unset uses the first beam group. encode_mode the encode_mode the compute_sv step passes to echopype, \"complex\" or \"power\". set it together with waveform_mode, or leave both unset. omit_unset leave out of cal_params every parameter the calibration gives no value for on any channel, so compute_sv uses the value the raw file records. set true before ep_add_splitbeam_angle on ek80 data. aa_si_calibration.calibration.extract_standardized_calibration_parameters aa-si-calibration",
       "notes": null,
       "used_by": [
         {
@@ -4724,6 +4747,18 @@
           "expected_coords": [],
           "provenance_role": null,
           "notes": null
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "The warnings standardize_calibration_files and build_calibration_mapping return, in that order: about the channels and their spheres, then about any combined records.",
+          "required": false,
+          "default": null,
+          "many": false,
+          "expected_variables": [],
+          "expected_coords": [],
+          "provenance_role": null,
+          "notes": null
         }
       ],
       "params": [
@@ -4887,19 +4922,19 @@
             "module": "aa_si_calibration.calibration",
             "qualname": "generate_standardized_cal_mapping",
             "signature": "generate_standardized_cal_mapping(raw_input_folder, cal_input_folder, output_base, global_params=None, cruise_id=None, record_author=None, short_filenames=True, keep_unused=True, conflict_resolution='error', verbose=True, verify_start_time=False, file_time_start=None, file_time_end=None, tolerances=None, unmapped_channels=None)",
-            "doc": "Run the full calibration pipeline: raw config extraction, calibration\nstandardization, channel-to-calibration mapping, and verification.\n\nA thin sequence over the public steps, which a recipe calls individually so\neach is cached on its own: :func:`read_raw_file_config` and\n:func:`record_raw_file_configs`, :func:`standardize_calibration_files`,\nthen :func:`build_calibration_mapping`.\n\nSteps performed:\n  1. Read raw file configurations and save to YAML.\n  2. Parse manufacturer calibration files (EK60/EK80), validate, and save\n     each channel as an individual single-channel .yaml file.\n  3. Load single-channel files, match raw channels to calibration data,\n     handle unused files, resolve conflicts, and save mapping files.\n  4. Verify that all required calibration parameters are present and that\n     every remaining single-channel file is referenced by the mapping.\n\nSteps 1 and 2 are skipped independently when their outputs are already\ncurrent under *output_base*, so re-running is cheap:\n\n  * Step 1 is reused only when the saved ``raw_file_configs.yaml`` was\n    scanned from the same raw files and the same time window being asked\n    for now, recorded in a ``raw_file_configs.fingerprint.json`` sidecar.\n    Point *raw_input_folder* somewhere else, or move the window, and the\n    scan re-runs. This is the expensive step on a ``gs://`` folder.\n  * Step 2 is reused when ``standardization.fingerprint.json`` shows the\n    same manufacturer files already produced the single-channel files that\n    are there. Deleting one of those files does not bring it back, which is\n    what the ``\"error\"`` conflict workflow relies on. To force a re-parse,\n    delete the sidecar.\n\nSteps 3 and 4 always run, so the mapping files always reflect the current\nraw configs and single-channel files.\n\nArgs:\n    raw_input_folder: Path to folder containing .raw files. May be a remote\n        fsspec URL (``gs://bucket/survey/raw``), in which case each raw file\n        is downloaded to local scratch, scanned, and its local copy deleted\n        before the next is fetched. Requires ``pip install\n        aa-si-calibration[gcs]``.\n    cal_input_folder: Path to folder containing manufacturer calibration\n        files (.cal for EK60 or .xml for EK80). May be a remote fsspec URL;\n        these files are small, so the folder is downloaded to a local\n        scratch directory for the duration of the parse.\n    output_base: Path to the root output directory.  Subdirectories for\n        raw configs, single-channel files, mapping files, logs, and\n        (optionally) unused calibration files will be created beneath it.\n    global_params: Optional dict of global parameters applied to every\n        single-channel file (e.g. ``{\"cruise_id\": \"...\",\n        \"record_author\": \"...\"}``). Kept for backward compatibility.\n    cruise_id: Optional cruise identifier to apply to every generated\n        single-channel file. Overrides or validates against\n        ``global_params[\"cruise_id\"]`` when provided.\n    record_author: Optional record author to apply to every generated\n        single-channel file. Overrides or validates against\n        ``global_params[\"record_author\"]`` when provided.\n    short_filenames: If True, use compact filenames for single-channel\n        calibration files and mapping keys (default True).\n    keep_unused: If True, unused/rejected calibration files are moved to\n        an ``unused_calibration_files`` subfolder instead of being deleted\n        (default True).\n    conflict_resolution: Strategy when a raw channel matches multiple\n        calibration files.  ``\"interactive\"`` prompts the user to choose;\n        ``\"error\"`` raises a ValueError listing the conflicts (default).\n    tolerances: Per-field match tolerances, passed through to\n        :func:`build_calibration_mapping`.\n    verbose: If True, print progress information (default True).\n    verify_start_time: Forwarded to process_raw_folder. If True, EK80 files\n        are additionally read with the full SimradFileReader to verify\n        metadata_start_time (slower). Default False uses the fast single\n        pass scan.\n    file_time_start: Optional inclusive lower bound (ISO string or datetime)\n        on each raw file's recording span, restricting which raw files are\n        scanned. The span is inferred from the ``D{YYYYMMDD}-T{HHMMSS}``\n        name stamps: a file's own stamp is its start and the next file's\n        stamp is its end, so a file that starts before this bound but\n        records into the window is kept. Should match the window used to\n        select files for processing. For a remote folder the filter runs\n        before any file is downloaded.\n    file_time_end: Optional inclusive upper bound; see *file_time_start*.\n\nReturns:\n    dict with keys:\n        - mapping_dict: {filename: {channel_id: cal_key, ...}, ...}\n        - calibration_dict: {cal_key: {param: value, ...}, ...}\n        - result: The MappingResult object from build_mapping.\n        - missing_params: Dict of calibration keys with missing required\n          parameters (empty dict means all present).\n        - unused_files: List of Path objects for calibration files not\n          referenced by the mapping (empty list means all used).\n        - unused_file_names: The same files as plain names, which unlike\n          Path objects survive a round trip through JSON.",
-            "line": 2209,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L2209",
+            "doc": "Run the full calibration pipeline: raw config extraction, calibration\nstandardization, channel-to-calibration mapping, and verification.\n\nA thin sequence over the public steps, which a recipe calls individually so\neach is cached on its own: :func:`read_raw_file_config` and\n:func:`record_raw_file_configs`, :func:`standardize_calibration_files`,\nthen :func:`build_calibration_mapping`.\n\nSteps performed:\n  1. Read raw file configurations and save to YAML.\n  2. Parse manufacturer calibration files (EK60/EK80), validate, and save\n     each channel as an individual single-channel .yaml file.\n  3. Load single-channel files, match raw channels to calibration data,\n     handle unused files, resolve conflicts, and save mapping files.\n  4. Verify that all required calibration parameters are present and that\n     every remaining single-channel file is referenced by the mapping.\n\nSteps 1 and 2 are skipped independently when their outputs are already\ncurrent under *output_base*, so re-running is cheap:\n\n  * Step 1 is reused only when the saved ``raw_file_configs.yaml`` was\n    scanned from the same raw files and the same time window being asked\n    for now, recorded in a ``raw_file_configs.fingerprint.json`` sidecar.\n    Point *raw_input_folder* somewhere else, or move the window, and the\n    scan re-runs. This is the expensive step on a ``gs://`` folder.\n  * Step 2 is reused when ``standardization.fingerprint.json`` shows the\n    same manufacturer files already produced the single-channel files that\n    are there. Deleting one of those files does not bring it back, which is\n    what the ``\"error\"`` conflict workflow relies on. To force a re-parse,\n    delete the sidecar.\n\nSteps 3 and 4 always run, so the mapping files always reflect the current\nraw configs and single-channel files.\n\nArgs:\n    raw_input_folder: Path to folder containing .raw files. May be a remote\n        fsspec URL (``gs://bucket/survey/raw``), in which case each raw file\n        is downloaded to local scratch, scanned, and its local copy deleted\n        before the next is fetched. Requires ``pip install\n        aa-si-calibration[gcs]``.\n    cal_input_folder: Path to folder containing manufacturer calibration\n        files (.cal for EK60 or .xml for EK80). May be a remote fsspec URL;\n        these files are small, so the folder is downloaded to a local\n        scratch directory for the duration of the parse.\n    output_base: Path to the root output directory.  Subdirectories for\n        raw configs, single-channel files, mapping files, logs, and\n        (optionally) unused calibration files will be created beneath it.\n    global_params: Optional dict of global parameters applied to every\n        single-channel file (e.g. ``{\"cruise_id\": \"...\",\n        \"record_author\": \"...\"}``). Kept for backward compatibility.\n    cruise_id: Optional cruise identifier to apply to every generated\n        single-channel file. Overrides or validates against\n        ``global_params[\"cruise_id\"]`` when provided.\n    record_author: Optional record author to apply to every generated\n        single-channel file. Overrides or validates against\n        ``global_params[\"record_author\"]`` when provided.\n    short_filenames: If True, use compact filenames for single-channel\n        calibration files and mapping keys (default True).\n    keep_unused: If True, unused/rejected calibration files are moved to\n        an ``unused_calibration_files`` subfolder instead of being deleted\n        (default True).\n    conflict_resolution: Strategy when a raw channel matches multiple\n        calibration files.  ``\"interactive\"`` prompts the user to choose;\n        ``\"error\"`` raises a ValueError listing the conflicts (default).\n    tolerances: Per-field match tolerances, passed through to\n        :func:`build_calibration_mapping`.\n    verbose: If True, print progress information (default True).\n    verify_start_time: Forwarded to process_raw_folder. If True, EK80 files\n        are additionally read with the full SimradFileReader to verify\n        metadata_start_time (slower). Default False uses the fast single\n        pass scan.\n    file_time_start: Optional inclusive lower bound (ISO string or datetime)\n        on each raw file's recording span, restricting which raw files are\n        scanned. The span is inferred from the ``D{YYYYMMDD}-T{HHMMSS}``\n        name stamps: a file's own stamp is its start and the next file's\n        stamp is its end, so a file that starts before this bound but\n        records into the window is kept. Should match the window used to\n        select files for processing. For a remote folder the filter runs\n        before any file is downloaded.\n    file_time_end: Optional inclusive upper bound; see *file_time_start*.\n\nReturns:\n    dict with keys:\n        - mapping_dict: {filename: {channel_id: cal_key, ...}, ...}\n        - calibration_dict: {cal_key: {param: value, ...}, ...}\n        - result: The MappingResult object from build_mapping.\n        - missing_params: Dict of calibration keys with missing required\n          parameters (empty dict means all present).\n        - unused_files: List of Path objects for calibration files not\n          referenced by the mapping (empty list means all used).\n        - unused_file_names: The same files as plain names, which unlike\n          Path objects survive a round trip through JSON.\n        - warnings: The standardization's warnings about the channels and\n          their spheres, then the mapping's about combined records.",
+            "line": 2284,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L2284",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "generate_standardized_cal_mapping calibration read manufacturer calibration files, convert them to per-channel standardized files, match each raw channel to its calibration data, and return a mapping dict and a calibration dict. mapping_dict maps each raw channel to its standardized calibration file path calibration_dict parsed standardized calibration data keyed by channel raw_input_folder folder of raw files whose channel configuration is scanned, local or a remote url such as gs://bucket/survey/raw. cal_input_folder folder of manufacturer calibration files (.cal or .xml), local or a remote url. output_base root directory the standardized calibration files, mapping files, and logs are written under. normally wired to ${initial_setup.calibration_output_dir}. cruise_id cruise identifier recorded in every generated single-channel calibration file (e.g. \"hb1603\"), so a standardized file stays traceable to the survey it came from. record_author name recorded as the author of every generated single-channel calibration file. not used in any calculation. short_filenames use compact names for the generated single-channel files and the keys in mapping_dict. set false for fully descriptive names, which are easier to read and longer. keep_unused retain standardized files not matched to any channel conflict_resolution 'error' or 'interactive' when multiple cal files match a channel verbose print progress information during mapping; implementation-specific file_time_start inclusive iso datetime; only raw files whose filename time (d{yyyymmdd}-t{hhmmss}) is at or after it are scanned. match the initial_setup window. unset scans from the first file. file_time_end optional inclusive iso datetime upper bound for filename-encoded file times. see file_time_start. aa_si_calibration.calibration.generate_standardized_cal_mapping aa-si-calibration",
+      "search": "generate_standardized_cal_mapping calibration read manufacturer calibration files, convert them to per-channel standardized files, match each raw channel to its calibration data, and return a mapping dict and a calibration dict. mapping_dict maps each raw channel to its standardized calibration file path calibration_dict parsed standardized calibration data keyed by channel warnings the warnings standardize_calibration_files and build_calibration_mapping return, in that order: about the channels and their spheres, then about any combined records. raw_input_folder folder of raw files whose channel configuration is scanned, local or a remote url such as gs://bucket/survey/raw. cal_input_folder folder of manufacturer calibration files (.cal or .xml), local or a remote url. output_base root directory the standardized calibration files, mapping files, and logs are written under. normally wired to ${initial_setup.calibration_output_dir}. cruise_id cruise identifier recorded in every generated single-channel calibration file (e.g. \"hb1603\"), so a standardized file stays traceable to the survey it came from. record_author name recorded as the author of every generated single-channel calibration file. not used in any calculation. short_filenames use compact names for the generated single-channel files and the keys in mapping_dict. set false for fully descriptive names, which are easier to read and longer. keep_unused retain standardized files not matched to any channel conflict_resolution 'error' or 'interactive' when multiple cal files match a channel verbose print progress information during mapping; implementation-specific file_time_start inclusive iso datetime; only raw files whose filename time (d{yyyymmdd}-t{hhmmss}) is at or after it are scanned. match the initial_setup window. unset scans from the first file. file_time_end optional inclusive iso datetime upper bound for filename-encoded file times. see file_time_start. aa_si_calibration.calibration.generate_standardized_cal_mapping aa-si-calibration",
       "notes": null,
       "used_by": [
         {
@@ -5243,14 +5278,14 @@
             "qualname": "initial_setup_and_validation",
             "signature": "initial_setup_and_validation(raw_input_folder, calibration_outputs_string='calibration', raw_file_names=None, clear_previous_json_logs=True, file_time_start=None, file_time_end=None)",
             "doc": "Set up output folders, resolve raw file paths, and optionally clear previous logs.\n\nArgs:\n    raw_input_folder: Path to the folder containing raw input files. May be a\n        local path or a remote fsspec URL (``gs://bucket/survey/raw``); a\n        remote folder is listed without downloading any data.\n    calibration_outputs_string: Subdirectory name for calibration artifacts. When\n        running inside the recipe executor this is resolved relative to the pipeline's\n        user-facing outputs directory (``artifacts_dir`` from the execution context)\n        so calibration files land alongside images and logs under ``outputs/``.\n        Falls back to a CWD-relative path when called standalone (e.g. in a notebook).\n        Calibration JSON logs are written to a ``logs/`` subdirectory within this\n        folder (i.e. ``<calibration_outputs>/logs/``).\n    raw_file_names: Optional list of specific raw file name strings to process.\n        If empty or None, all .raw files in raw_input_folder are used.\n    clear_previous_json_logs: If True, delete existing calibration_flags.json (default: True).\n    file_time_start: Optional inclusive lower bound (ISO string or datetime)\n        on each raw file's recording span. The span is inferred from the\n        ``D{YYYYMMDD}-T{HHMMSS}`` name stamps: a file's own stamp is its\n        start and the next file's stamp is its end, so a file that starts\n        before this bound but records into the window is kept. Filtering is\n        name-based except for the single file straddling this bound, whose\n        real end is read from its datagram headers so a gap between survey\n        legs is not mistaken for one long recording.\n    file_time_end: Optional inclusive upper bound; see *file_time_start*.\n\nReturns:\n    dict with keys:\n        raw_file_paths: list[str] of absolute paths (or gs:// URLs) to raw\n            acoustic files.\n        calibration_output_dir: str resolved full path to the calibration outputs folder.",
-            "line": 2623,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2623",
+            "line": 3151,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3151",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -5362,14 +5397,14 @@
             "qualname": "log_seafloor_detection_stats",
             "signature": "log_seafloor_detection_stats(echodata, ds_Sv=None, min_valid_depth_m=10.0)",
             "doc": "Print summary statistics for seafloor detections across channels.",
-            "line": 2355,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2355",
+            "line": 2883,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2883",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -5500,7 +5535,7 @@
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -5769,14 +5804,14 @@
             "qualname": "concat_datasets",
             "signature": "concat_datasets(datasets, dim='ping_time', on_duplicate=None, **kwargs)",
             "doc": "Concatenate a list of xarray Datasets along a dimension.\n\nReconsolidation (fan-in) helper for the recipe system's ``collect``\npattern: a mapped step that produces one Dataset per data segment (e.g.\nper-file MVBS) is gathered into a list, and this joins them back into one\nDataset along ``dim`` (default ``ping_time``).\n\nA single Dataset (not a list) is returned unchanged so a ``map_over``\nsource that resolves to one item still works (single-item transparency).\n\nOnly variables that already have ``dim`` are concatenated. Variables\nwithout it (e.g. an Sv dataset's ``frequency_nominal`` on ``(channel,)``,\nor a scalar ``sound_speed``) are taken from the first segment and keep\ntheir original shape. ``xarray.concat``'s default (``data_vars=\"all\"``)\nwould instead broadcast every variable along ``dim``, turning\n``frequency_nominal`` into ``(ping_time, channel)`` and scalars into\n``(ping_time,)`` -- which silently corrupts the schema for downstream\nconsumers that expect per-channel metadata to stay 1-D.\n\nNote that per-segment metadata differences are therefore resolved in\nfavour of the first segment: if segments were calibrated with different\nenvironmental parameters, the merged dataset records the first segment's\n``sound_speed``/``sound_absorption``. The data variables themselves are\nunaffected -- each segment's values were already computed with its own\nparameters.\n\nThe provenance variables in :data:`_PROVENANCE_CONCAT_VARS` are exempt\nfrom that rule: taking only the first segment's ``source_filenames``\nwould make a survey merged from many raw files claim a single source, so\nthey are concatenated along their own dimension to list every\ncontributing file.\n\nArgs:\n    datasets: A list of ``xarray.Dataset`` objects, or a single Dataset.\n    dim: Dimension to concatenate along. Defaults to ``\"ping_time\"``.\n    on_duplicate: What to do when segments share a label on *dim*.\n        ``None`` (default) leaves them, which is right when the segments\n        cannot overlap. ``\"mean\"`` averages them into one entry, which is\n        what a fan-in over per-segment *binned* products needs, weighted\n        by ``ping_count`` when every segment carries it: see\n        :func:`_combine_duplicate_labels`. ``\"first\"`` keeps the first and\n        sorts, which is what a fan-in over overlapping *slices of one\n        store* needs: see :func:`_drop_duplicate_labels`.\n    **kwargs: Forwarded to :func:`xarray.concat`, and override the\n        defaults set here.\n\nReturns:\n    A single concatenated ``xarray.Dataset``.\n\nRaises:\n    ValueError: If ``datasets`` is an empty collection.",
-            "line": 3644,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3644",
+            "line": 4172,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L4172",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -7862,14 +7897,14 @@
             "qualname": "read_raw_file_config",
             "signature": "read_raw_file_config(raw_file_path, verify_start_time=False, verbose=True, max_scan_bytes=None)",
             "doc": "Read one raw file's channel configuration.\n\nThe single-file half of :func:`process_raw_folder`. A remote file is\ndownloaded to local scratch, scanned, and the local copy deleted before\nthis returns. Bucket objects are never modified.\n\nArgs:\n    raw_file_path: Path to a .raw file. May be a remote fsspec URL, which\n        requires ``pip install aa-si-calibration[gcs]``.\n    verify_start_time: If True, EK80 files are additionally read with the\n        full SimradFileReader to verify metadata_start_time (slower).\n    verbose: If True, print progress information.\n    max_scan_bytes: When set, read only this many leading bytes of a remote\n        EK60 or EK80 file instead of transferring it whole. This is the\n        setting for scanning a survey whose raw files are large or far\n        away. Falls back to the whole file whenever the prefix does not\n        settle the configuration, and reports the per-file counts and\n        ``gps_data`` as None because a prefix cannot measure them. Ignored\n        for local files and when verify_start_time is set.\n\n        It also bounds where the prefix ladder starts, since that begins at\n        ``min(8 MiB, max_scan_bytes)``. An EK60 survey settles far inside\n        8 MiB, so setting this to 1 MiB turns a cruise-wide scan into one\n        small read per file rather than an 8 MiB one, and still falls back\n        safely on any file the smaller prefix does not settle.\n\nReturns:\n    dict: The file's configuration, or None when it could not be read.\n    Callers accumulating these should drop the None entries.",
-            "line": 1388,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1388",
+            "line": 1439,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1439",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -8020,14 +8055,14 @@
             "qualname": "read_raw_files_to_stores",
             "signature": "read_raw_files_to_stores(raw_file_paths, sonar_model='EK60', include_bot=True, intermediate_format='netcdf', use_swap='auto')",
             "doc": "Open raw sonar files and write each as an intermediate store.\n\nArgs:\n    raw_file_paths: List of string paths or Path objects pointing to raw files.\n        Entries may also be remote fsspec URLs (``gs://bucket/.../f.raw``).\n        Each remote file is downloaded to a private local scratch directory,\n        converted, and its local copy deleted before the next file is\n        fetched — local disk therefore holds at most one raw file at a time\n        (per concurrent instance), and bucket objects are never modified.\n    sonar_model: Sonar model string for echopype (default: \"EK60\").\n    include_bot: Whether to include .bot files (default: True).\n    intermediate_format: ``\"netcdf\"`` (default), ``\"zarr\"``, or ``\"none\"``.\n        ``\"none\"`` returns in-memory EchoData objects without writing any\n        files.\n\n        Pick by where the intermediates must live:\n\n        ``\"netcdf\"`` is the default and the simplest choice for a *local*\n        temp dir: each raw file is written to a temporary ``.nc`` file, then\n        reopened and combined by ``combine_raw_stores``.  After combining,\n        all groups are rechunked to a single uniform chunk so the downstream\n        zarr v2 checkpoint write (``combine_raw`` step with\n        ``checkpoint: always``) always succeeds.  HDF5 needs seekable\n        writes, so netcdf **cannot** target object storage — a remote temp\n        dir raises.\n\n        ``\"none\"`` keeps every ``EchoData`` object in memory without\n        touching disk.  Suitable when the full dataset fits comfortably in\n        RAM.\n\n        ``\"zarr\"`` is the option for surveys too large to stage locally: it\n        is the only format that can write intermediates to a bucket, so a\n        ``gs://`` temp dir requires it.  Stores are written with\n        ``zarr_format=2`` and ``compress=False`` to match the checkpoint\n        writer exactly; that is what avoids the v3-serializer and\n        v3-BloscCodec errors a default ``to_zarr`` would trigger on the\n        downstream v2 checkpoint write (see ``_open_and_store``).  Remote\n        stores are staged to local scratch and bulk-uploaded, so local disk\n        still holds only one store at a time (per concurrent instance).\n    use_swap: Passed to ``ep.open_raw`` as ``use_swap`` (default: ``\"auto\"``).\n\nReturns:\n    list: Store path strings (zarr/netcdf) for file-backed formats, or a\n    list of in-memory EchoData objects for ``intermediate_format=\"none\"``.",
-            "line": 3123,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3123",
+            "line": 3651,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L3651",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -8258,14 +8293,14 @@
             "qualname": "read_seafloor_line_evl",
             "signature": "read_seafloor_line_evl(ds_Sv, evl_path=None, vertical_reference='surface', min_status=None, max_gap_s=None, edge_extend_s=0.0, depth_offset_m=0.0, min_coverage=0.0, file_time_start=None, file_time_end=None, window=None, window_key='seabed_evl')",
             "doc": "Read an Echoview ``.evl`` seafloor line onto the ping grid of ``ds_Sv``.\n\nDrop-in replacement for :func:`detect_seafloor`: returns the same 1-D\n``(ping_time,)`` line in metres, on the exact ``ping_time`` coordinate of\n``ds_Sv``, so :func:`create_seafloor_mask` consumes it unchanged. Use it\nwhen a hand-verified Echoview bottom line is more trustworthy than running\ndetection.\n\nA thin wrapper over :func:`read_line_evl`, which documents every argument in\nfull. What this adds is the coverage warning: pings the line does not cover\nare NaN, and :func:`create_seafloor_mask` rejects **every sample** of a ping\nwhose seafloor is NaN, so a short line silently empties the echogram.\n\nTwo ways to say which line. ``evl_path`` is the direct form. ``window``\ntakes a mapping and reads the path out of it, which is what a mapped\nfan-out needs: ``${_item}`` is an all-or-nothing token with no attribute\naccess, so a step mapped over a list of window dicts cannot pull the path\nout of the item as its own param and has to take the dict. A window also\nsupplies ``file_time_start`` / ``file_time_end`` when they are not given\ndirectly, so a folder of part-day seabed exports narrows to the window\nwithout repeating its bounds.\n\nArgs:\n    ds_Sv (xr.Dataset): Sv dataset supplying the target ``ping_time``.\n    evl_path (str | Path | list | None): A single ``.evl`` file, or a folder\n        of them to select from with ``file_time_start`` / ``file_time_end``.\n        Mutually exclusive with *window*; exactly one is required.\n    vertical_reference (str): ``\"surface\"`` (default) or ``\"transducer\"``.\n    min_status (int | None): Drop points below this Echoview status.\n    max_gap_s (float | None): Widest hole to interpolate across, in seconds.\n    edge_extend_s (float | None): Seconds past the ends of the line to hold\n        the end depths.\n    depth_offset_m (float): Constant metres added to the line.\n    min_coverage (float): Fraction of pings that must have a finite depth.\n    file_time_start (str | datetime | None): Window lower bound for\n        selecting line files out of a folder. Taken from *window* when a\n        window is given and this is unset.\n    file_time_end (str | datetime | None): Window upper bound. Same.\n    window (Mapping | None): Mapping carrying the line path under\n        *window_key*, plus optional ``start`` / ``end`` bounds and a\n        ``label``. Extra keys are ignored, so one dict can carry a whole\n        instance's context.\n    window_key (str): Key the line path is read from. Defaults to\n        \"seabed_evl\".\n\nReturns:\n    xr.DataArray: Seafloor depth in metres, dims ``(\"ping_time\",)``, named\n    ``seafloor_depth``, on the ``ping_time`` of ``ds_Sv``.\n\nRaises:\n    TypeError: If *window* is given and is not a mapping.\n    ValueError: If both or neither of *evl_path* and *window* are given, or\n        if *window* carries no line path under *window_key*.",
-            "line": 1862,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1862",
+            "line": 2390,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L2390",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -8368,15 +8403,15 @@
             "module": "aa_si_utils.utils",
             "qualname": "rechunk_dataset",
             "signature": "rechunk_dataset(ds_Sv: xarray.core.dataset.Dataset, ping_time_chunk: int) -> xarray.core.dataset.Dataset",
-            "doc": "Rechunk a Dataset along ping_time.\n\nA standalone step rather than a parameter on any particular masking or\nreduction op, so a recipe can insert (or remove) chunking wherever a\ndownstream op should run dask-parallel, independent of which step\nhappens to run immediately before it.\n\nArgs:\n    ds_Sv: Dataset to rechunk.\n    ping_time_chunk: Target chunk size along ping_time.\n\nReturns:\n    xr.Dataset: *ds_Sv* rechunked along ping_time.",
-            "line": 759,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L759",
+            "doc": "Rechunk a Dataset along ping_time.\n\nA standalone step rather than a parameter on any particular masking or\nreduction op, so a recipe can insert (or remove) chunking wherever a\ndownstream op should run dask-parallel, independent of which step\nhappens to run immediately before it.\n\nA variable read from a store keeps that store's chunk encoding, and a Zarr\nwrite follows the encoding over the dask chunks. A survey merged from\nper-file stores carries the first file's, so the encoding is dropped from\nevery rechunked variable and the result is written in the chunks asked for.\n\nArgs:\n    ds_Sv: Dataset to rechunk.\n    ping_time_chunk: Target chunk size along ping_time.\n\nReturns:\n    xr.Dataset: *ds_Sv* rechunked along ping_time.",
+            "line": 1275,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1275",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -8533,14 +8568,14 @@
             "qualname": "record_raw_file_configs",
             "signature": "record_raw_file_configs(file_configs, output_base, verbose=True)",
             "doc": "Save a set of raw file configurations as the survey's raw config file.\n\nThe fan-in half of the raw scan. Drops the files that could not be read,\nsorts the rest into the order :func:`process_raw_folder` returns, and\nwrites ``raw_file_configs/raw_file_configs.yaml`` under *output_base*.\n\nArgs:\n    file_configs: Per-file configuration dicts. None entries are dropped.\n    output_base: Root directory the calibration artifacts are written under.\n    verbose: If True, print progress information.\n\nReturns:\n    dict with keys:\n        - raw_file_configs: The sorted configurations that were saved.\n        - frequencies: Sorted unique channel frequencies (Hz), which\n          standardize_calibration_files uses to order EK60 data.\n        - raw_configs_path: Full path of the file that was written.\n\nRaises:\n    ValueError: If no readable configurations were supplied.",
-            "line": 1450,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1450",
+            "line": 1501,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1501",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
@@ -9388,20 +9423,20 @@
             "module": "aa_si_calibration.archive",
             "qualname": "save_calibration_archive",
             "signature": "save_calibration_archive(archive_dir, single_channel_data=None, mapping_dict=None, provenance=None, output_base=None, calibration_outputs='calibration', overwrite=False, verbose=True)",
-            "doc": "Write the finished calibration outputs to *archive_dir* for keeping.\n\nWrites ``channel_mapping.yaml`` and ``calibration_provenance.yaml`` at the\ntop of the directory, and one file per channel under\n``Standardized_Reports/``. The channel files are named by each channel's\n``_calibration_file_key``, which is what the mapping refers to, so the\narchive resolves against itself.\n\nAny of the three content arguments may be omitted, in which case it is read\nfrom the calibration outputs folder of the run in progress. Supply all\nthree and nothing is read from disk, which is how a caller with no access\nto that folder archives what the earlier phases returned to it.\n\nArgs:\n    archive_dir: Directory to write the archive into. May be a remote\n        fsspec URL (e.g. gs://bucket/surveys/RL2307/calibration).\n    single_channel_data: The standardized channels, as returned on the\n        standardization step's single_channel_data output. Read from\n        single_channel_calibration_files/ when omitted.\n    mapping_dict: Each raw file's channels mapped to their calibration key,\n        from the mapping step. Read from channel_mapping.yaml when omitted.\n    provenance: The provenance report from the mapping step. Read from\n        calibration_provenance.yaml when omitted.\n    output_base: Calibration outputs folder to read anything omitted from.\n        Defaults to the folder the run in progress is writing.\n    calibration_outputs: Subdirectory name under the run's outputs folder,\n        used only to build that default.\n    overwrite: If True, replace an archive already in *archive_dir*.\n    verbose: If True, print what was written.\n\nReturns:\n    dict with keys:\n        - archive_dir: The directory that was written.\n        - mapping_path: Full path of the archived mapping file.\n        - provenance_path: Full path of the archived provenance report.\n        - reports_dir: The Standardized_Reports folder.\n        - channel_count: How many channel files were written.\n        - files_written: Every path written, in write order.\n\nRaises:\n    ValueError: If content is neither supplied nor on disk; if the mapping\n        is empty or references a calibration file the channels do not\n        carry; if a channel's file key is missing, shared with another\n        channel, or not a plain file name; or if *archive_dir* is not empty\n        and *overwrite* is False. Nothing is written when any of these\n        fires.",
-            "line": 239,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/archive.py#L239",
+            "doc": "Write the finished calibration outputs to *archive_dir* for keeping.\n\nWrites ``channel_mapping.yaml`` and ``calibration_provenance.yaml`` at the\ntop of the directory, and one file per channel the mapping uses under\n``Standardized_Reports/``: the channels it names and the sources of any\nrecord it averaged or merged. Unused channels are left out. The channel files are named by each channel's\n``_calibration_file_key``, which is what the mapping refers to, so the\narchive resolves against itself.\n\nAny of the three content arguments may be omitted, in which case it is read\nfrom the calibration outputs folder of the run in progress. Supply all\nthree and nothing is read from disk, which is how a caller with no access\nto that folder archives what the earlier phases returned to it.\n\nArgs:\n    archive_dir: Directory to write the archive into. May be a remote\n        fsspec URL (e.g. gs://bucket/surveys/RL2307/calibration).\n    single_channel_data: The standardized channels, as returned on the\n        mapping step's single_channel_data output. Read from\n        single_channel_calibration_files/ and unused_calibration_files/\n        when omitted.\n    mapping_dict: Each raw file's channels mapped to their calibration key,\n        from the mapping step. Read from channel_mapping.yaml when omitted.\n    provenance: The provenance report from the mapping step. Read from\n        calibration_provenance.yaml when omitted.\n    output_base: Calibration outputs folder to read anything omitted from.\n        Defaults to the folder the run in progress is writing.\n    calibration_outputs: Subdirectory name under the run's outputs folder,\n        used only to build that default.\n    overwrite: If True, replace an archive already in *archive_dir*.\n    verbose: If True, print what was written.\n\nReturns:\n    dict with keys:\n        - archive_dir: The directory that was written.\n        - mapping_path: Full path of the archived mapping file.\n        - provenance_path: Full path of the archived provenance report.\n        - reports_dir: The Standardized_Reports folder.\n        - channel_count: How many channel files were written, the\n          unused ones left out.\n        - files_written: Every path written, in write order.\n\n    A source of an averaged or merged record that is not among the\n    channels is reported on the terminal and the archive is written\n    without it.\n\nRaises:\n    ValueError: If content is neither supplied nor on disk; if the mapping\n        is empty or references a calibration file the channels do not\n        carry; if a channel's file key is missing, shared with another\n        channel, or not a plain file name; or if *archive_dir* already\n        holds an archive and *overwrite* is False. Other files in the\n        directory are left alone either way. Nothing is written when any\n        of these fires.",
+            "line": 336,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/archive.py#L336",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/archive.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
       "search": "save_calibration_archive calibration write the finished calibration outputs (channel mapping, provenance and one file per standardized channel) to a directory the survey keeps, local or remote. mark the step regenerate: always in a recipe. single_channel_data the standardized channels, from the standardization step's single_channel_data output. read from single_channel_calibration_files/ under output_base when omitted. mapping_dict each raw file's channels mapped to their calibration key, from build_calibration_mapping. read from mapping_files/channel_mapping.yaml under output_base when omitted. an empty mapping is an error. provenance the provenance report from build_calibration_mapping. read from mapping_files/calibration_provenance.yaml under output_base when omitted. archive_dir the directory the archive was written to. mapping_path full path of the archived channel_mapping.yaml. provenance_path full path of the archived calibration_provenance.yaml. reports_dir the standardized_reports folder holding the channel files. channel_count how many channel files were written. files_written every path written, in write order, so a caller can report the archive without listing the destination. archive_dir directory to write the archive into, as a local path or a remote url such as gs://bucket/surveys/rl2307/calibration. output_base calibration outputs folder to read omitted inputs from. defaults to the calibration folder of the run in progress. calibration_outputs subdirectory name under the run's outputs folder, used only to build the default output_base. match the value the earlier phases ran with. overwrite replace an archive already in archive_dir. off by default, so a non-empty destination stops the run. verbose print what was written. aa_si_calibration.archive.save_calibration_archive aa-si-calibration",
-      "notes": "Writes channel_mapping.yaml and calibration_provenance.yaml at the top of archive_dir, and one file per standardized channel under Standardized_Reports/, the same files a local run writes to single_channel_calibration_files/. The channel files are named by each channel's calibration file key, which is what the mapping refers to, so the archive resolves against itself.\nEverything is rendered from the data the standardization and mapping steps return, so a caller that never sees the run's outputs folder can archive what those steps handed it. Omit an input and it is read from the outputs folder of the run in progress instead, which is how a local run archives with nothing but a directory.\nA remote archive_dir is the point for a client whose run directory disappears when the container does.\nregenerate: always is needed because the product is files outside the run's outputs directory, where the executor cannot verify them, so a cache hit would return the paths without writing anything.",
+      "notes": "Writes channel_mapping.yaml and calibration_provenance.yaml at the top of archive_dir, and one file per standardized channel the mapping uses under Standardized_Reports/: the channels it names and the sources of any record it averaged or merged. Unused channels are left out. The channel files are named by each channel's calibration file key, which is what the mapping refers to, so the archive resolves against itself.\nEverything is rendered from the data the standardization and mapping steps return, so a caller that never sees the run's outputs folder can archive what those steps handed it. Omit an input and it is read from the outputs folder of the run in progress instead, which is how a local run archives with nothing but a directory.\nA remote archive_dir is the point for a client whose run directory disappears when the container does.\nregenerate: always is needed because the product is files outside the run's outputs directory, where the executor cannot verify them, so a cache hit would return the paths without writing anything.",
       "used_by": [
         {
           "recipe": "calibration-save",
@@ -9533,6 +9568,17 @@
           "notes": "The start moves back to its bin's left edge and the end forward to the last instant of its bin. A window cut at its exact bounds leaves the first and last bins averaged over only part of their pings, and a window that ends just inside a bin can leave that bin with no ping at all, so the grid comes out one bin short. A later selection on the binned grid still trims to the true window."
         },
         {
+          "name": "pad",
+          "type": "str",
+          "units": null,
+          "description": "Duration such as \"60s\" added to both ends of every window, after any snapping. Set it when this feeds smooth_sv, which trims back to the true window itself.",
+          "default": null,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": "A windowed operation needs a few pings past each end of the window to treat its first and last pings like the rest. The pad is in time, not pings, so a mapped selection also keeps the neighbouring file those pings come from. A generous pad costs little, since the extra pings are trimmed off downstream."
+        },
+        {
           "name": "allow_empty",
           "type": "bool",
           "units": null,
@@ -9596,20 +9642,20 @@
             "resolved": true,
             "module": "aa_si_utils.utils",
             "qualname": "select_ping_time_range",
-            "signature": "select_ping_time_range(ds_Sv: xarray.core.dataset.Dataset, start: str | None = None, end: str | None = None, window: collections.abc.Mapping | None = None, allow_empty: bool = False, dim: str = 'ping_time', windows: list | None = None, snap_to_bin: str | None = None) -> xarray.core.dataset.Dataset | None",
-            "doc": "Narrow a Dataset to a ping_time window, or to the union of several.\n\nThe user-facing entry point into a survey-wide Sv store.  A survey-level\nrecipe computes and checkpoints Sv once for the whole cruise; a user\nrecipe reuses that checkpoint and calls this to work on its own segment.\n\nCheap on a zarr-backed Dataset: ``sel`` narrows the dask graph to the\nchunks the window touches, so only those are read.  Keep the window step\ndownstream of every step whose checkpoint you want to share -- step hashes\nare a Merkle chain, so a window wired into an upstream step's params\nchanges that step's hash and every hash below it, and no two windows would\never share a cached Sv.\n\nTwo ways to say the same thing.  ``start``/``end`` is the direct form.\n``window`` takes a mapping carrying those two keys, which is what a mapped\nfan-out needs: ``${_item}`` is an all-or-nothing token with no attribute\naccess, so a step mapped over a list of window dicts cannot pull ``start``\nand ``end`` out of the item as separate params and has to take the dict\nitself.  Extra keys in the mapping are ignored, so one dict can carry\neverything an instance needs (a label, its line files, its raw file list)\nwhile this reads only the bounds.\n\nArgs:\n    ds_Sv: Dataset carrying a ``ping_time`` coordinate.\n    start: Inclusive ISO datetime lower bound (e.g. \"2024-10-15T13:38\").\n        None leaves the start open.\n    end: Inclusive ISO datetime upper bound.  None leaves the end open.\n    dim: Time coordinate to slice.  Defaults to ``ping_time``.  Binned\n        products carry the bin's left edge under a different name, so a\n        per-cell statistics dataset is windowed with\n        ``dim=\"cell_ping_time\"``.  The bounds are compared against whatever\n        that coordinate holds, so it has to be datetime-valued.\n    allow_empty: Return ``None`` instead of raising when the window\n        selects no pings.  This is what lets the step be mapped over a\n        whole survey's per-file Sv: most files lie outside any one window,\n        and ``concat_datasets`` already drops ``None`` entries from a\n        collected list, so the fan-in keeps exactly the files that overlap.\n        Left False by default, because against a single merged store an\n        empty window is a mistake worth failing on.\n    window: Mapping supplying ``start`` and ``end`` instead of passing them\n        directly, plus an optional ``label`` printed to identify the\n        instance.  Mutually exclusive with *start* and *end*.\n    windows: Several such mappings.  Keeps every ping inside at least one\n        of them, in time order, each ping once even where windows overlap.\n        This is the form a step mapped over per-file Sv needs to pull a\n        whole set of dive windows out of each file in one pass: the\n        instance sees one file and cannot loop over the list itself.\n        Mutually exclusive with the three arguments above.  Empty windows\n        are skipped silently; only the whole set selecting nothing is\n        reported, through *allow_empty*.\n    snap_to_bin: Bin width such as ``\"10s\"``.  Each window is widened\n        outward to whole bins of that width before selecting: the start\n        moves back to its bin's left edge and the end forward to the last\n        instant of its bin.  Use it when the selection feeds a time\n        binning step, so the first and last bins are averaged over all of\n        their pings and a window ending just inside a bin cannot leave it\n        empty.  Edges are aligned to the epoch, as ``compute_mvbs`` aligns\n        them for any width that divides a day.\n\nReturns:\n    xr.Dataset: The ``ping_time`` slice of *ds_Sv*.  Returned lazily when\n    the input is dask-backed.\n\nRaises:\n    TypeError: If *window* is given and is not a mapping.\n    ValueError: If *window* is combined with *start* or *end*, if it\n        carries neither bound, if the window selects no pings and\n        *allow_empty* is False, or if\n        *start* is after *end*.  Also if *windows* is combined with any of\n        the single-window arguments, or is empty.",
-            "line": 517,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L517",
+            "signature": "select_ping_time_range(ds_Sv: xarray.core.dataset.Dataset, start: str | None = None, end: str | None = None, window: collections.abc.Mapping | None = None, allow_empty: bool = False, dim: str = 'ping_time', windows: list | None = None, snap_to_bin: str | None = None, pad: str | None = None) -> xarray.core.dataset.Dataset | None",
+            "doc": "Narrow a Dataset to a ping_time window, or to the union of several.\n\nThe user-facing entry point into a survey-wide Sv store.  A survey-level\nrecipe computes and checkpoints Sv once for the whole cruise; a user\nrecipe reuses that checkpoint and calls this to work on its own segment.\n\nCheap on a zarr-backed Dataset: ``sel`` narrows the dask graph to the\nchunks the window touches, so only those are read.  Keep the window step\ndownstream of every step whose checkpoint you want to share -- step hashes\nare a Merkle chain, so a window wired into an upstream step's params\nchanges that step's hash and every hash below it, and no two windows would\never share a cached Sv.\n\nTwo ways to say the same thing.  ``start``/``end`` is the direct form.\n``window`` takes a mapping carrying those two keys, which is what a mapped\nfan-out needs: ``${_item}`` is an all-or-nothing token with no attribute\naccess, so a step mapped over a list of window dicts cannot pull ``start``\nand ``end`` out of the item as separate params and has to take the dict\nitself.  Extra keys in the mapping are ignored, so one dict can carry\neverything an instance needs (a label, its line files, its raw file list)\nwhile this reads only the bounds.\n\nArgs:\n    ds_Sv: Dataset carrying a ``ping_time`` coordinate.\n    start: Inclusive ISO datetime lower bound (e.g. \"2024-10-15T13:38\").\n        None leaves the start open.\n    end: Inclusive ISO datetime upper bound.  None leaves the end open.\n        A string covers the whole period it names, so \"2024-10-15T13:38\"\n        keeps pings through the end of that minute, with or without\n        *snap_to_bin* and *pad*.\n    dim: Time coordinate to slice.  Defaults to ``ping_time``.  Binned\n        products carry the bin's left edge under a different name, so a\n        per-cell statistics dataset is windowed with\n        ``dim=\"cell_ping_time\"``.  The bounds are compared against whatever\n        that coordinate holds, so it has to be datetime-valued.\n    allow_empty: Return ``None`` instead of raising when the window\n        selects no pings.  This is what lets the step be mapped over a\n        whole survey's per-file Sv: most files lie outside any one window,\n        and ``concat_datasets`` already drops ``None`` entries from a\n        collected list, so the fan-in keeps exactly the files that overlap.\n        Left False by default, because against a single merged store an\n        empty window is a mistake worth failing on.\n    window: Mapping supplying ``start`` and ``end`` instead of passing them\n        directly, plus an optional ``label`` printed to identify the\n        instance.  Mutually exclusive with *start* and *end*.\n    windows: Several such mappings.  Keeps every ping inside at least one\n        of them, in time order, each ping once even where windows overlap.\n        This is the form a step mapped over per-file Sv needs to pull a\n        whole set of dive windows out of each file in one pass: the\n        instance sees one file and cannot loop over the list itself.\n        Mutually exclusive with the three arguments above.  Empty windows\n        are skipped silently; only the whole set selecting nothing is\n        reported, through *allow_empty*.\n    snap_to_bin: Bin width such as ``\"10s\"``.  Each window is widened\n        outward to whole bins of that width before selecting: the start\n        moves back to its bin's left edge and the end forward to the last\n        instant of its bin.  Use it when the selection feeds a time\n        binning step, so the first and last bins are averaged over all of\n        their pings and a window ending just inside a bin cannot leave it\n        empty.  Edges are aligned to the epoch, as ``compute_mvbs`` aligns\n        them for any width that divides a day.\n    pad: Duration such as ``\"60s\"`` added to both ends of every window,\n        after any snapping.  Use it when the selection feeds a windowed\n        operation such as :func:`smooth_sv`, which needs a few pings past\n        each end and trims back to the true window itself.\n\nReturns:\n    xr.Dataset: The ``ping_time`` slice of *ds_Sv*.  Returned lazily when\n    the input is dask-backed.\n\nRaises:\n    TypeError: If *window* is given and is not a mapping.\n    ValueError: If *window* is combined with *start* or *end*, if it\n        carries neither bound, if the window selects no pings and\n        *allow_empty* is False, or if\n        *start* is after *end*.  Also if *windows* is combined with any of\n        the single-window arguments, or is empty.",
+            "line": 588,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L588",
             "repo": "BLayman-NOAA/AA-SI_Utils",
             "ref": "main",
             "repo_relative_path": "src/aa_si_utils/utils.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "select_ping_time_range preprocessing narrow a dataset to one or more ping_time windows, for example to work on a segment of a shared survey-wide sv store. keep the window on this step, not on upstream steps, so their cache stays shared. ds_sv dataset carrying a ping_time coordinate, normally the merged survey sv loaded from a shared checkpoint. ds_sv the ping_time slice of the input, lazy when the input is lazy. ``none`` when the window selects no pings and ``allow_empty`` is set. start inclusive iso datetime lower bound (e.g. \"2024-10-15t13:38:52\"). leave unset to leave the start open. end inclusive iso datetime upper bound. leave unset to leave the end open. window dict with ``start`` and ``end``, used instead of those params; wire as ``window: ${_item}`` when mapping over windows. other keys are ignored and an optional ``label`` is logged. dim datetime coordinate to slice. use \"cell_ping_time\" for a compute_per_cell_statistics dataset; raw sv uses the default. windows several window dicts, each with ``start`` and ``end``. keeps every ping inside at least one, in time order, once each. often wired from a planner with ``allow_empty: true``. snap_to_bin bin width such as \"10s\". widens every window outward to whole bins of that width. set it to the downstream ping_time_bin when this feeds compute_mvbs. unset selects the exact bounds. allow_empty return nothing instead of failing when the window selects no pings. set true when mapping over per-file sv; empty instances drop out at the fan-in. aa_si_utils.utils.select_ping_time_range aa-si-utils",
+      "search": "select_ping_time_range preprocessing narrow a dataset to one or more ping_time windows, for example to work on a segment of a shared survey-wide sv store. keep the window on this step, not on upstream steps, so their cache stays shared. ds_sv dataset carrying a ping_time coordinate, normally the merged survey sv loaded from a shared checkpoint. ds_sv the ping_time slice of the input, lazy when the input is lazy. ``none`` when the window selects no pings and ``allow_empty`` is set. start inclusive iso datetime lower bound (e.g. \"2024-10-15t13:38:52\"). leave unset to leave the start open. end inclusive iso datetime upper bound. leave unset to leave the end open. window dict with ``start`` and ``end``, used instead of those params; wire as ``window: ${_item}`` when mapping over windows. other keys are ignored and an optional ``label`` is logged. dim datetime coordinate to slice. use \"cell_ping_time\" for a compute_per_cell_statistics dataset; raw sv uses the default. windows several window dicts, each with ``start`` and ``end``. keeps every ping inside at least one, in time order, once each. often wired from a planner with ``allow_empty: true``. snap_to_bin bin width such as \"10s\". widens every window outward to whole bins of that width. set it to the downstream ping_time_bin when this feeds compute_mvbs. unset selects the exact bounds. pad duration such as \"60s\" added to both ends of every window, after any snapping. set it when this feeds smooth_sv, which trims back to the true window itself. allow_empty return nothing instead of failing when the window selects no pings. set true when mapping over per-file sv; empty instances drop out at the fan-in. aa_si_utils.utils.select_ping_time_range aa-si-utils",
       "notes": "The user-facing entry point into a survey-wide Sv store: a survey-level recipe computes and checkpoints Sv once for the whole cruise, and a user recipe reuses that checkpoint and calls this to work on its own segment.\nCheap on a zarr-backed Dataset. ``sel`` narrows the dask graph to the chunks the window touches, so only those are read. Measured on a 39570-ping store with 3305-ping chunks, a 4001-ping window read 4 of 24 partitions in 1.5 s and 1.4 GB against 16.5 s and 8.9 GB for the whole array. Chunk the survey store along ping_time (see ``rechunk_dataset``) at roughly the window size users ask for.\nPlacement matters. Step hashes are a Merkle chain: each step folds in its parents' hashes. Wiring a user's window into an upstream step's params, for example ``initial_setup``'s file_time_start, changes that step's hash and every hash below it, so no two windows ever share a cached Sv. Keep the window on this step, downstream of everything whose checkpoint you want shared, and give the survey-level steps a fixed survey-wide window instead.",
       "used_by": [
         {
@@ -9619,6 +9665,194 @@
           "step": "dive_sv"
         }
       ]
+    },
+    {
+      "op": "smooth_sv",
+      "description": "Smooth Sv with a centered moving average over pings and range samples, taken in the linear domain. Optionally trims the result to a ping_time window afterwards.",
+      "category": "processing",
+      "spec_file": "registry/builtin/specs/smooth_sv.yaml",
+      "experimental": false,
+      "sink": false,
+      "cache_key": "smooth_sv",
+      "version": null,
+      "inputs": [
+        {
+          "name": "ds_Sv",
+          "type": "Dataset",
+          "description": "Sv Dataset to smooth, normally merged across files and already masked. Sv must have ping_time and range_sample dimensions.",
+          "required": true,
+          "default": null,
+          "many": false,
+          "expected_variables": [
+            "Sv"
+          ],
+          "expected_coords": [],
+          "provenance_role": null,
+          "notes": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ds_Sv",
+          "type": "Dataset",
+          "description": "The input with Sv smoothed, trimmed to the window when one is given. Other variables are unchanged.",
+          "required": true,
+          "default": null,
+          "many": false,
+          "expected_variables": [
+            "Sv"
+          ],
+          "expected_coords": [],
+          "provenance_role": null,
+          "notes": null
+        }
+      ],
+      "params": [
+        {
+          "name": "ping_num",
+          "type": "int",
+          "units": null,
+          "description": "Window length along ping_time, an odd number of pings.",
+          "default": 7,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": null
+        },
+        {
+          "name": "range_sample_num",
+          "type": "int",
+          "units": null,
+          "description": "Window length along range_sample, an odd number of samples.",
+          "default": 21,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": null
+        },
+        {
+          "name": "start",
+          "type": "str",
+          "units": null,
+          "description": "Inclusive ISO datetime the result is trimmed to after smoothing (e.g. \"2024-10-15T13:38:52\"). Leave unset to keep the start as it is.",
+          "default": null,
+          "required": false,
+          "constraints": {
+            "exclusive_with": [
+              "window"
+            ]
+          },
+          "fingerprint_mode": "off",
+          "notes": "Set it to the true window when the upstream selection was padded. The step fails when the window selects no pings."
+        },
+        {
+          "name": "end",
+          "type": "str",
+          "units": null,
+          "description": "Inclusive ISO datetime the result is trimmed to after smoothing. Leave unset to keep the end as it is.",
+          "default": null,
+          "required": false,
+          "constraints": {
+            "exclusive_with": [
+              "window"
+            ]
+          },
+          "fingerprint_mode": "off",
+          "notes": null
+        },
+        {
+          "name": "window",
+          "type": "dict",
+          "units": null,
+          "description": "Dict with ``start`` and ``end``, used instead of those params. Other keys are ignored.",
+          "default": null,
+          "required": false,
+          "constraints": {
+            "exclusive_with": [
+              "start",
+              "end"
+            ]
+          },
+          "fingerprint_mode": "off",
+          "notes": null
+        },
+        {
+          "name": "fill_missing",
+          "type": "bool",
+          "units": null,
+          "description": "Give a NaN sample the average of the valid samples in its box. Leave false to keep NaN samples NaN, so masks applied upstream are preserved.",
+          "default": false,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": "True matches an xarray rolling mean with ``min_periods=1``, which spreads values into a masked region by up to half the box. Infinite samples count as missing either way."
+        },
+        {
+          "name": "max_gap",
+          "type": "str",
+          "units": null,
+          "description": "Duration such as \"60s\". A gap between two pings longer than this splits the average, so pings either side of a recording gap are not averaged together. Leave unset to never split on time.",
+          "default": null,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": "Set it a few ping intervals long. HB1603 pings about every 8 s in deep water, so \"60s\" splits at any stretch of about 7 missing pings, such as a passive period or a break between transects."
+        },
+        {
+          "name": "check_range_spacing",
+          "type": "bool",
+          "units": null,
+          "description": "Split the average where the range spacing read from echo_range changes between two pings. Set false when every ping is known to share one range geometry, for example after resampling every file to one grid.",
+          "default": true,
+          "required": false,
+          "constraints": {},
+          "fingerprint_mode": "off",
+          "notes": "With the check off and the spacing changing, the average mixes different ranges at the same range_sample index across the change. The check is also skipped when the dataset has no echo_range, or its echo_range does not vary along ping_time."
+        }
+      ],
+      "implementations": [
+        {
+          "key": "default",
+          "default": true,
+          "callable_path": "aa_si_utils.utils.smooth_sv",
+          "version": null,
+          "tested_versions": [],
+          "setup": null,
+          "teardown": null,
+          "dependency": {
+            "name": "aa-si-utils",
+            "version": ">=0.1.0",
+            "source": "git",
+            "url": "https://github.com/BLayman-NOAA/AA-SI_Utils.git"
+          },
+          "param_map": [],
+          "output_map": [
+            {
+              "spec": "ds_Sv",
+              "expression": "__return__"
+            }
+          ],
+          "source": {
+            "callable_path": "aa_si_utils.utils.smooth_sv",
+            "resolved": true,
+            "module": "aa_si_utils.utils",
+            "qualname": "smooth_sv",
+            "signature": "smooth_sv(ds_Sv: xarray.core.dataset.Dataset, ping_num: int = 7, range_sample_num: int = 21, start: str | None = None, end: str | None = None, window: collections.abc.Mapping | None = None, fill_missing: bool = False, max_gap: str | None = None, check_range_spacing: bool = True) -> xarray.core.dataset.Dataset",
+            "doc": "Smooth Sv with a centered moving average over pings and range samples.\n\nEach sample becomes the mean of the box of samples around it, taken in the\nlinear domain and converted back to dB. NaN samples are left out of the\naverages, and a window reaching past the first or last ping, or past\neither end of the range axis, averages only the samples it covers.\n\nRun it on Sv merged across files, not per file, so the window slides\nacross file boundaries. To smooth the ends of a time window from full\nwindows as well, select the window with a ``pad`` in\n:func:`select_ping_time_range` and give the true bounds here: the padding\nis smoothed with the rest and then trimmed off. A ping's result depends\nonly on the pings and samples inside its box, so it is the same whichever\nwindow it was requested in.\n\nThe average never crosses a break in the data. The pings are split where\nthe time between two pings exceeds *max_gap*, and where the range spacing\nread from ``echo_range`` changes, since ``range_sample`` then stands for\na different range on either side. The spacing follows the sample interval\nand the sound speed, so a pulse length change splits the pings and so does\na sound speed that differs between two files. Each run is smoothed on its\nown. Finding the spacing reads ``echo_range`` chunk by chunk, which costs\nlittle since its rows repeat from ping to ping and compress well.\n\nStays lazy on a dask-backed input. Only ``Sv`` is smoothed; other\nvariables, including any ``Sv_corrected``, are passed through unchanged.\n\nArgs:\n    ds_Sv: Dataset whose ``Sv`` has ``ping_time`` and ``range_sample``\n        dimensions.\n    ping_num: Window length along ping_time, an odd number of pings.\n    range_sample_num: Window length along range_sample, an odd number of\n        samples.\n    start: Inclusive ISO datetime the result is trimmed to after\n        smoothing. None leaves the start as it is.\n    end: Inclusive ISO datetime the result is trimmed to after smoothing.\n        None leaves the end as it is.\n    window: Mapping supplying ``start`` and ``end`` instead of passing\n        them directly. Mutually exclusive with *start* and *end*.\n    fill_missing: Give a NaN sample the average of the valid samples in\n        its box. False keeps NaN samples NaN, so masks applied upstream\n        are preserved. Infinite samples count as missing either way.\n    max_gap: Duration such as ``\"60s\"``. A gap between two pings longer\n        than this splits the average. None never splits on time.\n    check_range_spacing: Split where the range spacing changes, whether\n        from the sample interval or the sound speed. Set False when every\n        ping is known to share one range geometry, for example after\n        resampling every file to one grid.\n\nReturns:\n    xr.Dataset: *ds_Sv* with ``Sv`` smoothed, trimmed to the window when\n    one is given.\n\nRaises:\n    ValueError: If a window length is not a positive odd integer, if\n        ``Sv`` lacks either dimension, if *max_gap* is not a positive\n        duration, or if the trim window is invalid or selects no pings.",
+            "line": 1133,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_Utils/blob/main/src/aa_si_utils/utils.py#L1133",
+            "repo": "BLayman-NOAA/AA-SI_Utils",
+            "ref": "main",
+            "repo_relative_path": "src/aa_si_utils/utils.py",
+            "origin": "git",
+            "installed_version": "0.1.0",
+            "note": "uncommitted local edits, line may differ"
+          }
+        }
+      ],
+      "search": "smooth_sv processing smooth sv with a centered moving average over pings and range samples, taken in the linear domain. optionally trims the result to a ping_time window afterwards. ds_sv sv dataset to smooth, normally merged across files and already masked. sv must have ping_time and range_sample dimensions. ds_sv the input with sv smoothed, trimmed to the window when one is given. other variables are unchanged. ping_num window length along ping_time, an odd number of pings. range_sample_num window length along range_sample, an odd number of samples. start inclusive iso datetime the result is trimmed to after smoothing (e.g. \"2024-10-15t13:38:52\"). leave unset to keep the start as it is. end inclusive iso datetime the result is trimmed to after smoothing. leave unset to keep the end as it is. window dict with ``start`` and ``end``, used instead of those params. other keys are ignored. fill_missing give a nan sample the average of the valid samples in its box. leave false to keep nan samples nan, so masks applied upstream are preserved. max_gap duration such as \"60s\". a gap between two pings longer than this splits the average, so pings either side of a recording gap are not averaged together. leave unset to never split on time. check_range_spacing split the average where the range spacing read from echo_range changes between two pings. set false when every ping is known to share one range geometry, for example after resampling every file to one grid. aa_si_utils.utils.smooth_sv aa-si-utils",
+      "notes": "Each sample becomes the mean of the box of samples around it. NaN samples are left out of the averages, and a box reaching past the first or last ping, or past either end of the range axis, averages only the samples it covers.\nRun it after the fan-in, on Sv merged across files. Mapped over per-file Sv the box stops at every file boundary, and the few pings on each side of a boundary are averaged over a one sided window.\nA ping's result depends only on the pings and samples inside its box, so it is the same whichever window it was requested in. To get that at the ends of a time window too, give the upstream select_ping_time_range a ``pad`` and give this step the true ``start`` and ``end``: the padding is smoothed with the rest and then trimmed off. The step warns when fewer pings lie outside the window than the box needs.\nThe average never crosses a break in the data. The pings are split where the time between two pings exceeds ``max_gap``, and where the range spacing read from ``echo_range`` changes, as it does at a pulse length change, since range_sample then stands for a different range on either side. Each run is smoothed on its own. Finding the spacing reads echo_range chunk by chunk. Its rows repeat from ping to ping and compress well: on the HB1603 per-file survey Sv it is about 2 MB on disk against 52 MB for Sv, so the check adds a few percent to the read.\nStays lazy on a dask-backed input, so the work is done chunk by chunk when the result is checkpointed or read. Only Sv is smoothed; any Sv_corrected left by remove_background_noise passes through unchanged.",
+      "used_by": []
     },
     {
       "op": "standardize_calibration_files",
@@ -9691,6 +9925,18 @@
           "expected_coords": [],
           "provenance_role": null,
           "notes": "Each entry carries the _calibration_file_key that the mapping is built on. Produced on the fresh parse, the reuse path and an override alike. Plain JSON types only, so it checkpoints as JSON rather than a pickle and stays eligible for the shared survey cache."
+        },
+        {
+          "name": "warnings",
+          "type": "list",
+          "description": "Warnings about the standardized channels and the spheres they were calibrated with, for review before the mapping.",
+          "required": false,
+          "default": null,
+          "many": false,
+          "expected_variables": [],
+          "expected_coords": [],
+          "provenance_role": null,
+          "notes": "Each warning is a dict with code, severity (\"info\" or \"caution\"), calibration_key, band_hz ([start, end] or null), value (a number or null) and message. The codes are sphere_size (the sphere is large for some of the channel's frequencies: ka, the wavenumber times the sphere radius, is above 16.5, where sphere target strength nulls are closely spaced), near_null (frequencies close to a null, where an error of 0.5% in the sphere's size or sound speeds changes its theoretical target strength by more than 0.25 dB) and coverage_gap (part of an FM channel's band it has no values in).\ncalibration_key is the channel's _calibration_file_key, so a caller can show a warning beside the channel or beside a conflict candidate. JSON-safe. A step loaded from a cache entry written before this output existed has none, so it reads as null rather than an empty list."
         }
       ],
       "params": [
@@ -9827,19 +10073,19 @@
             "module": "aa_si_calibration.calibration",
             "qualname": "standardize_calibration_files",
             "signature": "standardize_calibration_files(cal_input_folder, output_base, frequencies=None, cruise_id=None, record_author=None, global_params=None, short_filenames=True, overwrite=False, verbose=True, override_channels=None)",
-            "doc": "Convert manufacturer calibration files to standardized single-channel files.\n\nParses the EK60 ``.cal`` or EK80 ``.xml`` files in *cal_input_folder*,\nvalidates them against the standardized schema, and writes one\n``.yaml`` per channel into ``single_channel_calibration_files/`` under\n*output_base*.\n\nThe parse is skipped when ``standardization.fingerprint.json`` shows the\nsame manufacturer files already produced the files that are there. That\nsidecar answers to the manufacturer folder, so deleting a single-channel\nfile does not bring it back, which is what the\n``conflict_resolution=\"error\"`` workflow relies on. It is written only\nafter every channel file lands, so an interrupted parse redoes itself.\nEmptying the folder re-parses, as does *overwrite*.\n\nArgs:\n    cal_input_folder: Folder of manufacturer calibration files (.cal for\n        EK60, .xml for EK80). May be a remote fsspec URL, which is\n        downloaded to local scratch for the duration of the parse.\n    output_base: Root directory the calibration artifacts are written under.\n    frequencies: Channel frequencies (Hz) ordering EK60 calibration data,\n        normally from :func:`record_raw_file_configs`. Recovered from the\n        saved raw_file_configs.yaml when omitted; optional for EK80.\n    cruise_id: Cruise identifier recorded in every generated file.\n    record_author: Name recorded as the author of every generated file.\n    global_params: Legacy dict form of *cruise_id* and *record_author*.\n    short_filenames: If True, use compact single-channel filenames.\n    overwrite: If True, re-parse even when the sidecar says the existing\n        files are current.\n    verbose: If True, print progress information.\n\nReturns:\n    dict with keys:\n        - single_channel_dir: Path to the single-channel output folder.\n        - channel_count: Number of single-channel files now in that folder.\n        - skipped: True when the existing files were reused.",
-            "line": 1591,
-            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1591",
+            "doc": "Convert manufacturer calibration files to standardized single-channel files.\n\nParses the EK60 ``.cal`` or EK80 ``.xml`` files in *cal_input_folder*,\nvalidates them against the standardized schema, and writes one\n``.yaml`` per channel into ``single_channel_calibration_files/`` under\n*output_base*.\n\nThe parse is skipped when ``standardization.fingerprint.json`` shows the\nsame manufacturer files already produced the files that are there. That\nsidecar answers to the manufacturer folder, so deleting a single-channel\nfile does not bring it back, which is what the\n``conflict_resolution=\"error\"`` workflow relies on. It is written only\nafter every channel file lands, so an interrupted parse redoes itself.\nEmptying the folder re-parses, as does *overwrite*.\n\nArgs:\n    cal_input_folder: Folder of manufacturer calibration files (.cal for\n        EK60, .xml for EK80). May be a remote fsspec URL, which is\n        downloaded to local scratch for the duration of the parse.\n    output_base: Root directory the calibration artifacts are written under.\n    frequencies: Channel frequencies (Hz) ordering EK60 calibration data,\n        normally from :func:`record_raw_file_configs`. Recovered from the\n        saved raw_file_configs.yaml when omitted; optional for EK80.\n    cruise_id: Cruise identifier recorded in every generated file.\n    record_author: Name recorded as the author of every generated file.\n    global_params: Legacy dict form of *cruise_id* and *record_author*.\n    short_filenames: If True, use compact single-channel filenames.\n    overwrite: If True, re-parse even when the sidecar says the existing\n        files are current.\n    verbose: If True, print progress information.\n\nReturns:\n    dict with keys:\n        - single_channel_dir: Path to the single-channel output folder.\n        - channel_count: Number of single-channel files now in that folder.\n        - skipped: True when the existing files were reused.\n        - single_channel_data: ``{\"channels\": [...]}``, the standardized\n          channels, each carrying its ``_calibration_file_key``.\n        - warnings: Warnings about those channels, as\n          :func:`calibration_checks.sphere_warnings` builds them.",
+            "line": 1663,
+            "github_url": "https://github.com/BLayman-NOAA/AA-SI_calibration/blob/main/src/aa_si_calibration/calibration.py#L1663",
             "repo": "BLayman-NOAA/AA-SI_calibration",
             "ref": "main",
             "repo_relative_path": "src/aa_si_calibration/calibration.py",
             "origin": "git",
             "installed_version": "0.1.0",
-            "note": null
+            "note": "uncommitted local edits, line may differ"
           }
         }
       ],
-      "search": "standardize_calibration_files calibration convert manufacturer calibration files (ek60 .cal or ek80 .xml) to standardized single-channel .yaml files under single_channel_calibration_files/. skipped when the manufacturer files are unchanged. frequencies unique channel frequencies in hz, normally from record_raw_file_configs. sets the channel order for ek60 (.cal) data and is optional for ek80. recovered from the saved raw_file_configs.yaml when omitted. single_channel_dir folder the single-channel files were written to. wire it into build_calibration_mapping for the ordering dependency. channel_count number of single-channel calibration files in that folder. skipped true when the existing files were reused because the manufacturer files had not changed. single_channel_data the standardized channels as data: {\"channels\": [...]}, one entry per single-channel file, for review without reading the folder. cal_input_folder folder of manufacturer calibration files (.cal for ek60, .xml for ek80), local or a remote url. output_base root directory the calibration artifacts are written under. normally wired to initial_setup's calibration_output_dir. cruise_id cruise identifier recorded in every generated single-channel file (e.g. \"hb2407\"), so a standardized file stays traceable to the survey it came from. record_author name recorded as the author of every generated single-channel file. not used in any calculation. short_filenames use compact names for the generated single-channel files. set false for longer, more descriptive names. overwrite re-parse and rewrite even when the sidecar says the existing files are current, forcing a clean rebuild of the single-channel folder. verbose print the parsed parameters and the files written. override_channels write these channels as the single-channel files instead of parsing the manufacturer files. same shape as the single_channel_data output: omit an entry to discard that channel, and edit values in place to correct them. aa_si_calibration.calibration.standardize_calibration_files aa-si-calibration",
+      "search": "standardize_calibration_files calibration convert manufacturer calibration files (ek60 .cal or ek80 .xml) to standardized single-channel .yaml files under single_channel_calibration_files/. skipped when the manufacturer files are unchanged. frequencies unique channel frequencies in hz, normally from record_raw_file_configs. sets the channel order for ek60 (.cal) data and is optional for ek80. recovered from the saved raw_file_configs.yaml when omitted. single_channel_dir folder the single-channel files were written to. wire it into build_calibration_mapping for the ordering dependency. channel_count number of single-channel calibration files in that folder. skipped true when the existing files were reused because the manufacturer files had not changed. single_channel_data the standardized channels as data: {\"channels\": [...]}, one entry per single-channel file, for review without reading the folder. warnings warnings about the standardized channels and the spheres they were calibrated with, for review before the mapping. cal_input_folder folder of manufacturer calibration files (.cal for ek60, .xml for ek80), local or a remote url. output_base root directory the calibration artifacts are written under. normally wired to initial_setup's calibration_output_dir. cruise_id cruise identifier recorded in every generated single-channel file (e.g. \"hb2407\"), so a standardized file stays traceable to the survey it came from. record_author name recorded as the author of every generated single-channel file. not used in any calculation. short_filenames use compact names for the generated single-channel files. set false for longer, more descriptive names. overwrite re-parse and rewrite even when the sidecar says the existing files are current, forcing a clean rebuild of the single-channel folder. verbose print the parsed parameters and the files written. override_channels write these channels as the single-channel files instead of parsing the manufacturer files. same shape as the single_channel_data output: omit an entry to discard that channel, and edit values in place to correct them. aa_si_calibration.calibration.standardize_calibration_files aa-si-calibration",
       "notes": "Validates against the standardized schema before writing. These per-channel files are what NCEI archives.\nThe parse is skipped when standardization.fingerprint.json shows the same manufacturer files already produced the files that are there. That sidecar answers to the manufacturer folder, so deleting a single-channel file does not bring it back, which is what the mapping step's \"error\" conflict workflow relies on.",
       "used_by": [
         {

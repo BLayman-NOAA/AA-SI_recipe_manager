@@ -87,9 +87,9 @@ export function RunConfigInspector({ block, declared }: { block: RunConfigBlock;
           </table>
         )}
       </section>
-      <p className="rc-field-help">Edit the file, or choose or create another, in the Run Config pane.</p>
+      <p className="rc-field-help">Edit the file, or choose or create another, in the Config pane.</p>
       <button type="button" className="rc-button rc-small" onClick={() => showPane('runConfig')}>
-        Open the Run Config pane
+        Open the Config pane
       </button>
     </div>
   );

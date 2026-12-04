@@ -233,13 +233,15 @@ def test_the_client_does_not_reload_a_member_nothing_outside_reads(
 def test_a_member_something_outside_reads_is_still_loaded(tmp_path, helpers, load_counts):
     """derive feeds the collector, so the client must materialise it.
 
-    Every derive instance is checkpointed, the nine empty ones as JSON nulls,
-    so the client reloads all ten to fold the fan-in list.
+    Every derive instance is checkpointed, the nine empty ones as JSON nulls.
+    The empty ones travel back with their None value, so the client reloads
+    only the one that holds data.
     """
     _run(tmp_path, _recipe())
     load_counts.clear()
 
     result = _run(tmp_path, _recipe(keep="[50]"))
 
-    assert load_counts["derive"] == 10
+    assert load_counts["derive"] == 1
+    assert result.outputs["derive"]["value"].count(None) == 9
     assert result.outputs["total"]["n"] == 100

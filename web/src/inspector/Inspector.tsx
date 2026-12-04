@@ -1,28 +1,14 @@
 /** The open session's inspector: InspectorBody with the Cache section and the edit forms. */
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { fieldSources } from '../api/fields';
-import { echogramCandidate, rootDocument, type Graph, type GraphInclude, type StepNode } from '../api/graph';
-import { fileEditable, type InputField, type SessionDocument, type StepPreview } from '../api/models';
-import {
-  useCurrentSession,
-  useEdit,
-  useMutationError,
-  useSetInputs,
-  useStepArtifacts,
-} from '../api/queries';
-import { recipeInputRows, rowValue, type InputRow } from '../diagram/buildView';
+import { echogramCandidate, type Graph, type GraphInclude, type StepNode } from '../api/graph';
+import { fileEditable, unsavedInputs, type InputField, type SessionDocument, type StepPreview } from '../api/models';
+import { useCurrentSession, useMutationError, useSetInputs, useStepArtifacts } from '../api/queries';
+import { recipeInputRows, rowValue } from '../diagram/buildView';
 import { checkpointLook } from '../diagram/nodes/StepNode';
 import { showEchogram } from '../echogram/show';
 import { useSetCheckpoint } from '../editing/useSetCheckpoint';
-import {
-  DraftActions,
-  InputControl,
-  InputProblems,
-  UnappliedBadge,
-  useInputDraft,
-  ValueInput,
-} from '../inputs/InputsPane';
-import { isUnapplied, toDraft, type FieldEdit } from '../inputs/inputForm';
+import { DraftActions, InputControl, InputProblems, useInputDraft } from '../inputs/InputsPane';
 import { staleResult, statusText, surveyBackedSteps } from '../runs/badges';
 import type { StepRunState } from '../runs/reducer';
 import { openStepLog, useShownRun } from '../runs/store';
@@ -49,9 +35,7 @@ import {
 } from './InspectorBody';
 import { OverrideForm } from './OverrideForm';
 import { RunConfigInspector } from './RunConfigInspector';
-import { EditField, FieldButton, useEditError, useEdits } from './formParts';
 import { StepParamForm } from './StepParamForm';
-import { controlForValue, defaultOperations, parseValue, valueType, type DefaultField } from './paramForm';
 
 /** The tiers holding a step: "user, survey", with instance counts for a fanned out step. */
 function heldText(ahead: StepPreview): string {
@@ -204,80 +188,22 @@ function StepCache({ step }: { step: StepNode }) {
 /**
  * The recipe inputs box: one expandable row per input, grouped by the file
  * that declares it, holding its details and its control, and one Apply for
- * every edit.
+ * every edit. A value applied here becomes the input's default in the session's
+ * copy of the recipe, an edit Undo takes back, and File > Save writes it. The
+ * default fact shows the value on disk.
  */
-/** A recipe input's default, edited in the file that declares it. */
-function defaultField(graph: Graph, row: InputRow, field: InputField): DefaultField {
-  return { name: row.name, type: field.type, default: field.default, document: row.declaredIn ?? rootDocument(graph) };
-}
-
-interface DefaultControlProps {
-  field: DefaultField;
-  edit: FieldEdit | undefined;
-  error: string | undefined;
-  onEdit: (edit: FieldEdit | undefined) => void;
-  idPrefix: string;
-}
-
-/** A link that opens a control for an input's default in its file, then the control. */
-function DefaultControl({ field, edit, error, onEdit, idPrefix }: DefaultControlProps) {
-  const type = valueType(field.type, field.default);
-  const kind = controlForValue(type, field.default);
-  const id = `${idPrefix}rc-default-${field.name}`;
-  if (!edit || !('draft' in edit)) {
-    return (
-      <button
-        type="button"
-        className="rc-link-button"
-        onClick={() => onEdit({ draft: toDraft(field.default, kind) })}
-      >
-        Change the default in {field.document}
-      </button>
-    );
-  }
-  return (
-    <EditField
-      id={id}
-      name={`default in ${field.document}`}
-      badges={isUnapplied(edit, field.default, (draft) => parseValue(draft, type)) && <UnappliedBadge />}
-      action={<FieldButton label="Cancel" onClick={() => onEdit(undefined)} />}
-      error={error}
-      notes={<div className="rc-field-help">Changes the recipe file; the value above is this session's.</div>}
-    >
-      <ValueInput
-        id={id}
-        kind={kind}
-        draft={edit.draft}
-        invalid={Boolean(error)}
-        integer={type === 'int'}
-        onChange={(draft) => onEdit({ draft })}
-      />
-    </EditField>
-  );
-}
-
 function RecipeInputsInspector({ graph, session }: { graph: Graph; session: SessionDocument }) {
   const setInputs = useSetInputs(session.id);
-  const edit = useEdit(session.id);
   const applyError = useMutationError(setInputs);
-  const editError = useEditError(edit);
   const fields = session.inputs.declared;
   const draft = useInputDraft(fields);
-  const defaults = useEdits<FieldEdit>();
   const idPrefix = useId();
   const rows = recipeInputRows(graph, session.inputs.values, fieldSources(fields));
   const byName = new Map(fields.map((field) => [field.name, field]));
-  const defaultFields = new Map(
-    rows.flatMap((row) => {
-      const field = byName.get(row.name);
-      return field ? [[row.name, defaultField(graph, row, field)] as const] : [];
-    }),
-  );
-  const defaultPlan = defaultOperations([...defaultFields.values()], defaults.edits);
+  const unsaved = new Map(unsavedInputs(session).map((entry) => [entry.name, entry]));
+  const onDisk = (field: InputField) => (unsaved.has(field.name) ? unsaved.get(field.name)!.default : field.default);
   // Rows and fields both come from the declared inputs, so this is empty unless the two disagree.
   const unused = fields.filter((field) => !rows.some((row) => row.name === field.name));
-  const invalid = draft.invalid || Object.keys(defaultPlan.errors).length > 0;
-  const changed = draft.result.changed || defaultPlan.operations.length > 0;
   const control = (field: InputField) => (
     <InputControl
       field={field}
@@ -287,59 +213,14 @@ function RecipeInputsInspector({ graph, session }: { graph: Graph; session: Sess
       idPrefix={idPrefix}
     />
   );
-  const defaultControl = (name: string) => {
-    const field = defaultFields.get(name);
-    if (!field || !fileEditable(session, field.document)) return null;
-    return (
-      <DefaultControl
-        field={field}
-        edit={defaults.edits[name]}
-        error={defaultPlan.errors[name]}
-        onEdit={(next) => defaults.setEdit(name, next)}
-        idPrefix={idPrefix}
-      />
-    );
-  };
-  const opened = (field: InputField | undefined) =>
-    field && (draft.result.errors[field.name] || defaultPlan.errors[field.name]) ? true : undefined;
-  // The defaults go first as an edit, then the session's values; a failure keeps the rest of the form.
-  const apply = async () => {
-    try {
-      if (defaultPlan.operations.length > 0) {
-        await edit.mutateAsync(defaultPlan.operations);
-        defaults.discard();
-      }
-      if (draft.result.changed) {
-        await setInputs.mutateAsync(draft.result.values);
-        draft.discard();
-      }
-    } catch {
-      // Shown by the form's apply error.
-    }
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!invalid && changed) void apply();
-  };
-  const discard = () => {
-    draft.discard();
-    defaults.discard();
-  };
+  const opened = (field: InputField | undefined) => (field && draft.result.errors[field.name] ? true : undefined);
   return (
     <div className="rc-pane rc-inspector">
       <div className="rc-inspector-title">
         <span>Recipe inputs</span>
         <span className="rc-badge">{plural(rows.length + unused.length, 'input')}</span>
       </div>
-      <form onSubmit={submit}>
-        <DraftActions
-          invalid={invalid}
-          changed={changed}
-          count={Object.keys({ ...draft.edits, ...defaults.edits }).length}
-          discard={discard}
-          applying={setInputs.isPending || edit.isPending}
-          applyError={editError ?? applyError}
-        />
+      <form onSubmit={draft.submit((values) => setInputs.mutateAsync(values))}>
         {rows.length + unused.length === 0 && <div className="rc-empty">No inputs.</div>}
         <ByFile graph={graph} items={rows} fileOf={(row) => row.declaredIn}>
           {(row) => {
@@ -350,10 +231,9 @@ function RecipeInputsInspector({ graph, session }: { graph: Graph; session: Sess
                 {field ? (
                   <>
                     {control(field)}
-                    {defaultControl(row.name)}
                     <Facts
                       rows={[
-                        ['default', <Mono>{valueText(field.default)}</Mono>],
+                        ['default', <Mono>{valueText(onDisk(field))}</Mono>],
                         ...declaredInFact(row),
                         ['used by', <StepLinks graph={graph} ids={row.usedBy} />],
                       ]}
@@ -373,6 +253,14 @@ function RecipeInputsInspector({ graph, session }: { graph: Graph; session: Sess
             <Facts rows={[['used by', <span className="rc-muted">no step</span>]]} />
           </details>
         ))}
+        <DraftActions
+          invalid={draft.invalid}
+          changed={draft.result.changed}
+          count={Object.keys(draft.edits).length}
+          discard={draft.discard}
+          applying={setInputs.isPending}
+          applyError={applyError}
+        />
         <InputProblems problems={session.validation.problems} declared={fields} />
       </form>
     </div>

@@ -296,9 +296,11 @@ def build_kwargs(
 
     The implementation's ``param_map`` is applied to both input port names
     and param names so the recipe-facing names can differ from the
-    callable's actual argument names. Pipeline-level ``${inputs.x}``
-    references that have no value in ``pipeline_inputs`` are skipped so the
-    callable's own default is preserved.
+    callable's actual argument names. ``pipeline_inputs`` holds the value
+    each recipe input resolves to, the declared default when a run passed
+    none (see ``RunContext.input_values``). Pipeline-level ``${inputs.x}``
+    references that have no value there are skipped so the callable's own
+    default is preserved.
 
     ``param_overrides`` carries a swept instance's per-invocation param values
     (one combination from ``sweep.param_lists``); they take priority over the
@@ -326,6 +328,40 @@ def build_kwargs(
             )
         kwargs[callable_arg] = value
 
+    kwargs.update(param_kwargs(node, runtime, pipeline_inputs, param_overrides))
+
+    # Collect auto-bind: ``collect: ${S.out}`` supplies the accumulated fan-in
+    # list to the collector's input port named ``out`` when the recipe does not
+    # wire it explicitly (the mapped step's folded list lives in the runtime
+    # under ``S.out``). Recipes may instead wire ``${S.out}`` into any input
+    # directly, in which case the normal input loop above already handled it.
+    collect = node.step.collect
+    if collect is not None:
+        m_collect = _EDGE_REF.match(collect)
+        if m_collect and m_collect.group(1) != "inputs":
+            s_id, out_name = m_collect.group(1), m_collect.group(2)
+            if out_name in node.spec.inputs and out_name not in node.step.inputs:
+                callable_arg = param_map.get(out_name, out_name)
+                if callable_arg not in kwargs:
+                    kwargs[callable_arg] = runtime.get(s_id, out_name)
+
+    return kwargs
+
+
+def param_kwargs(
+    node: DAGNode,
+    runtime: RuntimeContext | _ElementContext,
+    pipeline_inputs: dict[str, Any] | None = None,
+    param_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve a step's params, without its inputs, to the callable's kwargs.
+
+    The params half of :func:`build_kwargs`, with the same precedence and
+    ``param_map`` renaming.
+    """
+    pipeline_inputs = pipeline_inputs or {}
+    param_map = node.implementation.param_map or {}
+    kwargs: dict[str, Any] = {}
     # resolved_params takes priority; step.params fills in any unreplaced keys;
     # sweep overrides win over both.
     merged_params = {
@@ -345,22 +381,6 @@ def build_kwargs(
                 "which has no value: set it in the run config's inputs or with --input"
             )
         kwargs[callable_arg] = value
-
-    # Collect auto-bind: ``collect: ${S.out}`` supplies the accumulated fan-in
-    # list to the collector's input port named ``out`` when the recipe does not
-    # wire it explicitly (the mapped step's folded list lives in the runtime
-    # under ``S.out``). Recipes may instead wire ``${S.out}`` into any input
-    # directly, in which case the normal input loop above already handled it.
-    collect = node.step.collect
-    if collect is not None:
-        m_collect = _EDGE_REF.match(collect)
-        if m_collect and m_collect.group(1) != "inputs":
-            s_id, out_name = m_collect.group(1), m_collect.group(2)
-            if out_name in node.spec.inputs and out_name not in node.step.inputs:
-                callable_arg = param_map.get(out_name, out_name)
-                if callable_arg not in kwargs:
-                    kwargs[callable_arg] = runtime.get(s_id, out_name)
-
     return kwargs
 
 

@@ -1,0 +1,140 @@
+op: smooth_sv
+cache_key: smooth_sv  # pinned cache identity - keep stable across op renames
+description: >
+  Smooth Sv with a centered moving average over pings and range samples,
+  taken in the linear domain. Optionally trims the result to a ping_time
+  window afterwards.
+notes: >
+  Each sample becomes the mean of the box of samples around it. NaN samples
+  are left out of the averages, and a box reaching past the first or last
+  ping, or past either end of the range axis, averages only the samples it
+  covers.
+
+  Run it after the fan-in, on Sv merged across files. Mapped over per-file Sv
+  the box stops at every file boundary, and the few pings on each side of a
+  boundary are averaged over a one sided window.
+
+  A ping's result depends only on the pings and samples inside its box, so it
+  is the same whichever window it was requested in. To get that at the ends of
+  a time window too, give the upstream select_ping_time_range a ``pad`` and
+  give this step the true ``start`` and ``end``: the padding is smoothed with
+  the rest and then trimmed off. The step warns when fewer pings lie outside
+  the window than the box needs.
+
+  The average never crosses a break in the data. The pings are split where
+  the time between two pings exceeds ``max_gap``, and where the range spacing
+  read from ``echo_range`` changes, as it does at a pulse length change, since
+  range_sample then stands for a different range on either side. Each run is
+  smoothed on its own. Finding the spacing reads echo_range chunk by chunk.
+  Its rows repeat from ping to ping and compress well: on the HB1603 per-file
+  survey Sv it is about 2 MB on disk against 52 MB for Sv, so the check adds
+  a few percent to the read.
+
+  Stays lazy on a dask-backed input, so the work is done chunk by chunk when
+  the result is checkpointed or read. Only Sv is smoothed; any Sv_corrected
+  left by remove_background_noise passes through unchanged.
+category: processing
+inputs:
+  ds_Sv:
+    type: Dataset
+    description: >
+      Sv Dataset to smooth, normally merged across files and already masked.
+      Sv must have ping_time and range_sample dimensions.
+    expected_variables:
+      - Sv
+outputs:
+  ds_Sv:
+    type: Dataset
+    description: >
+      The input with Sv smoothed, trimmed to the window when one is given.
+      Other variables are unchanged.
+    expected_variables:
+      - Sv
+params:
+  ping_num:
+    type: int
+    description: "Window length along ping_time, an odd number of pings."
+    required: false
+    default: 7
+  range_sample_num:
+    type: int
+    description: "Window length along range_sample, an odd number of samples."
+    required: false
+    default: 21
+  start:
+    type: str
+    description: >
+      Inclusive ISO datetime the result is trimmed to after smoothing (e.g.
+      "2024-10-15T13:38:52"). Leave unset to keep the start as it is.
+    notes: >
+      Set it to the true window when the upstream selection was padded. The
+      step fails when the window selects no pings.
+    required: false
+    default: null
+    constraints:
+      exclusive_with: [window]
+  end:
+    type: str
+    description: >
+      Inclusive ISO datetime the result is trimmed to after smoothing. Leave
+      unset to keep the end as it is.
+    required: false
+    default: null
+    constraints:
+      exclusive_with: [window]
+  window:
+    type: dict
+    description: >
+      Dict with ``start`` and ``end``, used instead of those params. Other keys
+      are ignored.
+    required: false
+    default: null
+    constraints:
+      exclusive_with: [start, end]
+  fill_missing:
+    type: bool
+    description: >
+      Give a NaN sample the average of the valid samples in its box. Leave
+      false to keep NaN samples NaN, so masks applied upstream are preserved.
+    notes: >
+      True matches an xarray rolling mean with ``min_periods=1``, which
+      spreads values into a masked region by up to half the box. Infinite
+      samples count as missing either way.
+    required: false
+    default: false
+  max_gap:
+    type: str
+    description: >
+      Duration such as "60s". A gap between two pings longer than this splits
+      the average, so pings either side of a recording gap are not averaged
+      together. Leave unset to never split on time.
+    notes: >
+      Set it a few ping intervals long. HB1603 pings about every 8 s in deep
+      water, so "60s" splits at any stretch of about 7 missing pings, such as
+      a passive period or a break between transects.
+    required: false
+    default: null
+  check_range_spacing:
+    type: bool
+    description: >
+      Split the average where the range spacing read from echo_range changes
+      between two pings. Set false when every ping is known to share one range
+      geometry, for example after resampling every file to one grid.
+    notes: >
+      With the check off and the spacing changing, the average mixes
+      different ranges at the same range_sample index across the change. The
+      check is also skipped when the dataset has no echo_range, or its
+      echo_range does not vary along ping_time.
+    required: false
+    default: true
+implementations:
+  - key: default
+    callable_path: aa_si_utils.utils.smooth_sv
+    default: true
+    dependency:
+      name: aa-si-utils
+      version: ">=0.1.0"
+      source: git
+      url: https://github.com/BLayman-NOAA/AA-SI_Utils.git
+    output_map:
+      ds_Sv: __return__

@@ -27,6 +27,7 @@ from aa_recipe_manager.executor.checkpoint import (
     REGENERATE_MODES,
     CheckpointManager,
     compute_step_fingerprints,
+    entry_dir_parts,
     generate_run_id,
     resolve_checkpoint_policy,
 )
@@ -35,6 +36,8 @@ from aa_recipe_manager.executor.tiered import (
     SURVEY_TIER,
     TieredCheckpointStore,
 )
+from aa_recipe_manager.parallel import derive_instance_hash, group_mapped_chains
+from aa_recipe_manager.resolver.params import effective_inputs
 from aa_recipe_manager.storage import StorageLocation
 
 if TYPE_CHECKING:
@@ -114,7 +117,10 @@ class WorkerContext:
     """
 
     dag: PipelineDAG
+    #: The value each recipe input resolves to in a step: the one the run
+    #: passed, else the declared default (:attr:`RunContext.input_values`).
     pipeline_inputs: dict[str, Any]
+    #: The hash each step is addressed by (:attr:`RunContext.step_hashes`).
     step_hashes: dict[str, str]
     payloads: dict[str, dict[str, Any]]
     run_id: str
@@ -135,6 +141,10 @@ class WorkerContext:
     #: The targets of a run only, else empty. Any other chain member that is
     #: not a cache hit for an instance fails the run.
     only_targets: frozenset[str] = frozenset()
+    #: Earlier-rule hashes of every step that differs and was not switched
+    #: to it (:attr:`RunContext.legacy_hashes`), so the client's cache
+    #: listing can find instances saved under the earlier rule.
+    legacy_hashes: dict[str, str] = field(default_factory=dict)
     #: PID of the process that built this context. A worker compares it against
     #: its own to tell a spawned process (where the environment is ours to set)
     #: from a thread running in the caller's process (where it is not).
@@ -213,13 +223,35 @@ class RunContext:
     """Everything a run resolves once, before any step executes."""
 
     dag: PipelineDAG
+    #: The input values the run was given, as for the fingerprints and the
+    #: provenance record.
     pipeline_inputs: dict[str, Any]
     run_id: str
 
     checkpoints: TieredCheckpointStore | None = None
     policy: set[str] = field(default_factory=set)
+    #: The hash each step is addressed by: the current one, or for a plain
+    #: step held only under the earlier pipeline input rule, its earlier-rule
+    #: hash until :func:`migrate_earlier_entries` puts every step back on its
+    #: current one (see ``TieredCheckpointStore.adopt_legacy``).
     step_hashes: dict[str, str] = field(default_factory=dict)
+    #: Fingerprint payloads under the current rule, for every step.
     payloads: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Earlier-rule hashes of every step that differs and was not switched
+    #: to it, fanned out steps among them.
+    legacy_hashes: dict[str, str] = field(default_factory=dict)
+    #: The plain steps found held only at their earlier-rule hash.
+    earlier_rule_steps: frozenset[str] = frozenset()
+    #: Aliases :func:`migrate_earlier_entries` wrote, by step: 1 for a plain
+    #: step, the instances for a fanned out one.
+    migrated: dict[str, int] = field(default_factory=dict)
+    #: The ``(step, instance hash)`` of each instance alias it wrote.
+    migrated_instances: set[tuple[str, str]] = field(default_factory=set)
+    #: Every step's hash under the current rule.
+    current_hashes: dict[str, str] = field(default_factory=dict)
+    #: The value each recipe input resolves to in a step: the one passed,
+    #: else the declared default.
+    input_values: dict[str, Any] = field(default_factory=dict)
 
     #: Raw parsed ``user_cache_dir`` (set even when ``no_checkpoints``).
     cache_loc: StorageLocation | None = None
@@ -240,14 +272,18 @@ class RunContext:
     targets: tuple[str, ...] = ()
     force_steps: frozenset[str] = frozenset()
     only: bool = False
+    #: Use the instance time span index to skip instances a time window
+    #: misses (executor/spans.py). Saves are recorded in it either way.
+    use_span_index: bool = True
 
     def worker_context(self) -> WorkerContext:
         """Project this context onto its picklable, worker-side subset."""
         return WorkerContext(
             dag=self.dag,
-            pipeline_inputs=dict(self.pipeline_inputs),
+            pipeline_inputs=dict(self.input_values),
             step_hashes=dict(self.step_hashes),
             payloads=dict(self.payloads),
+            legacy_hashes=dict(self.legacy_hashes),
             run_id=self.run_id,
             cache_root=_loc_str(self.output_loc),
             survey_root=_loc_str(self.survey_loc),
@@ -303,6 +339,7 @@ def build_run_context(
     targets: Iterable[str] | None = None,
     force_steps: Iterable[str] = (),
     only: bool = False,
+    use_span_index: bool = True,
     fingerprint_cache: MutableMapping[tuple[str, str], Any] | None = None,
     publish_provenance: bool = True,
     base_dir: str | Path | None = None,
@@ -363,6 +400,7 @@ def build_run_context(
     ctx = RunContext(
         dag=dag,
         pipeline_inputs=pipeline_inputs,
+        input_values=effective_inputs(dag.recipe.inputs, pipeline_inputs),
         run_id=run_id,
         cache_loc=cache_loc,
         force=force,
@@ -373,6 +411,7 @@ def build_run_context(
         targets=tuple(targets or ()),
         force_steps=frozenset(force_steps or ()),
         only=only,
+        use_span_index=use_span_index,
     )
 
     if cache_loc is not None and not no_checkpoints:
@@ -440,7 +479,25 @@ def build_run_context(
             user=user_manager,
             survey=survey_manager,
             write_tier=cache_write_tier,
+            legacy_hashes=fingerprints.legacy_hashes,
         )
+        if not force:
+            # Entries saved before the pipeline input rule changed stay in use.
+            fanned_out = {
+                step_id
+                for step_id, node in dag.nodes.items()
+                if node.is_mapped or node.is_swept
+            }
+            ctx.step_hashes = ctx.checkpoints.adopt_legacy(
+                skip=fanned_out | ctx.force_steps
+            )
+            ctx.earlier_rule_steps = frozenset(
+                step_id
+                for step_id, value in ctx.step_hashes.items()
+                if value != fingerprints.hashes[step_id]
+            )
+            ctx.current_hashes = dict(fingerprints.hashes)
+        ctx.legacy_hashes = ctx.checkpoints.legacy_hashes
         ctx.policy = resolve_checkpoint_policy(
             dag,
             mode=checkpoint_mode,
@@ -456,3 +513,62 @@ def build_run_context(
     # behavior of aa_si_utils falling back to a system temp dir).
     ctx.temp_loc = resolve_temp_dir(temp_dir, ctx.output_loc, storage_options)
     return ctx
+
+
+def migrate_earlier_entries(ctx: RunContext) -> None:
+    """Record at its current hash each entry the run finds under the earlier rule.
+
+    A run only: previews and lookups write nothing. Each plain step
+    ``adopt_legacy`` switched gets an alias at its current hash and is read
+    there (``TieredCheckpointStore.alias_adopted``); one whose earlier entry
+    is incomplete gets none, and is computed and saved at its current hash.
+    Each instance of a fanned out step listed only at its earlier-rule
+    address gets an alias too, when the chain's fan out source is a cached
+    list; the run's cache listing (``PipelineRunner._with_cache_listing``)
+    catches the rest as the chain runs. A ``--force`` run adopts nothing and
+    writes fresh entries instead. Fills ``ctx.migrated`` and
+    ``ctx.migrated_instances``.
+    """
+    from aa_recipe_manager.executor.engine.tasks import instance_cache_readable
+    from aa_recipe_manager.preview import chain_discriminators
+
+    store = ctx.checkpoints
+    if store is None or ctx.force:
+        return
+    for step_id in sorted(store.alias_adopted()):
+        ctx.migrated[step_id] = 1
+    ctx.step_hashes = dict(ctx.current_hashes)
+    ctx.legacy_hashes = store.legacy_hashes
+    dag = ctx.dag
+    for chain in group_mapped_chains(dag):
+        members = [
+            mid
+            for mid in chain.member_ids
+            if mid in ctx.legacy_hashes
+            and instance_cache_readable(dag.nodes[mid], ctx.step_hashes.get(mid))
+        ]
+        if not members:
+            continue
+        discriminators = chain_discriminators(
+            dag, chain.source_ref, chain.member_ids, store
+        )
+        for mid in members if discriminators is not None else ():
+            pairs = [
+                (
+                    derive_instance_hash(ctx.step_hashes[mid], d),
+                    derive_instance_hash(ctx.legacy_hashes[mid], d),
+                )
+                for d in discriminators
+            ]
+            keys = store.entry_keys(mid)
+            todo = [
+                (mid, current, earlier)
+                for current, earlier in pairs
+                if entry_dir_parts(mid, current)[1] not in keys
+                and entry_dir_parts(mid, earlier)[1] in keys
+            ]
+            done = store.write_aliases(todo)
+            written = [current for (_, current, _), ok in zip(todo, done) if ok]
+            if written:
+                ctx.migrated[mid] = len(written)
+                ctx.migrated_instances.update((mid, h) for h in written)
