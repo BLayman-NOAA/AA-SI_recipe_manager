@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed: a Dask process worker computes its own task's arrays
+
+- Inside a task on a local process worker, a dask compute (any lazy array an
+  op reads) went to that worker's own cluster: one file's arrays were spread
+  over every worker process and copied between them. On the HB2407 survey run
+  this made each file about three times slower and stacked several files'
+  arrays on one worker until Dask killed it (KilledWorker), with "Sending large
+  graph of size 44 MiB" warnings. Such a compute now runs on a thread pool in
+  the process running the task.
+- That pool is the worker's share of the machine's cores, rounded up (two
+  threads for ten workers on sixteen cores), so a run with many workers does
+  not start a full-size pool in every process. It reaches the worker through
+  the `AA_RECIPE_TASK_THREADS` environment variable.
+- A task on an external cluster's worker computes locally too, on a pool of
+  that machine's full core count. Thread workers, which run in the caller's
+  process, are not affected. Results and step hashes are unchanged.
+
 ### Fixed: the client server with FastAPI 0.165 and opentelemetry-api 1.46
 
 - The `server` and `dev` extras cap `opentelemetry-api` below 1.46. FastAPI

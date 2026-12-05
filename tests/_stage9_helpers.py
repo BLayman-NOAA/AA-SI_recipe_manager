@@ -74,6 +74,22 @@ def pid_of(x: int) -> dict[str, int]:
     return {"pid": os.getpid(), "x": x}
 
 
+def inner_scheduler(x: int) -> dict[str, Any]:
+    """Report where a dask compute inside this task runs, and on how many threads."""
+    import dask
+    import dask.array as da
+    from dask.base import get_scheduler
+
+    array = da.ones(4, chunks=2)
+    scheduler = get_scheduler(collections=[array])
+    array.sum().compute()
+    return {
+        "scheduler": f"{scheduler.__module__}.{scheduler.__qualname__}",
+        "threads": dask.config.get("num_workers", None) or 0,
+        "x": x,
+    }
+
+
 def boom(x: int) -> int:
     raise RuntimeError("boom")
 

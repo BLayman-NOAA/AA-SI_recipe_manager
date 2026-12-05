@@ -16,6 +16,7 @@ inside methods so the core package never needs it (NFR-4).
 from __future__ import annotations
 
 import logging
+import math
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -34,7 +35,12 @@ if TYPE_CHECKING:
     from aa_recipe_manager.executor.engine.context import WorkerContext
 
 _THREADS = ("threads", "synchronous", "single-threaded", None)
+
 _PROCESSES = "processes"
+
+#: Set in a local process worker's environment: the size of the thread pool a
+#: task's own dask computations run on in that process.
+TASK_THREADS_ENV = "AA_RECIPE_TASK_THREADS"
 
 
 def _dispatch(task: StepTask | ChainInstanceTask, wctx: WorkerContext) -> TaskResult:
@@ -45,6 +51,18 @@ def _dispatch(task: StepTask | ChainInstanceTask, wctx: WorkerContext) -> TaskRe
     # run, and where the run-scoped backend guard already keeps plotting safe.
     if not wctx.in_client_process():
         os.environ.setdefault("MPLBACKEND", "Agg")
+        # Inside a task, dask sends a lazy array's compute to this worker's own
+        # cluster, which spreads one file's arrays over every worker process
+        # and copies them between them. Computing on a local thread pool keeps
+        # each task's data in the process running it. Set for the whole
+        # process: a process worker runs one task at a time, so nothing else
+        # in it relies on the old value.
+        import dask
+
+        threads = os.environ.get(TASK_THREADS_ENV)
+        dask.config.set(
+            scheduler="threads", num_workers=int(threads) if threads else None
+        )
     if isinstance(task, ChainInstanceTask):
         return run_chain_instance(task, wctx)
     return run_step_task(task, wctx)
@@ -140,6 +158,14 @@ class DaskBackend:
             # backend (no pickling between tasks).
             n_workers = 1
             threads = self._threads_per_worker or self._n_workers or cpu
+        worker_kwargs: dict[str, Any] = {}
+        if kind == _PROCESSES:
+            # Each process computes its own task's arrays (see _dispatch), so
+            # it gets its share of the machine's cores, not all of them: with
+            # one pool per process sized to every core, ten workers would run
+            # ten times too many threads and hold as many chunks in memory.
+            pool = max(1, math.ceil(cpu / (n_workers * threads)))
+            worker_kwargs["env"] = {TASK_THREADS_ENV: str(pool)}
         cluster = LocalCluster(
             processes=(kind == _PROCESSES),
             n_workers=n_workers,
@@ -150,6 +176,7 @@ class DaskBackend:
             # reported via ``dashboard_link`` so a stuck run can be inspected.
             dashboard_address=":0",
             silence_logs=logging.WARNING,
+            **worker_kwargs,
         )
         client = Client(cluster, set_as_default=False)
         self._clusters[kind] = cluster

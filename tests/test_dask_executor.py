@@ -149,6 +149,43 @@ def test_per_step_process_escalation(tmp_path, monkeypatch):
     assert result.outputs["branchB"]["pid"] != os.getpid()
 
 
+@pytest.mark.slow
+def test_a_process_worker_computes_its_own_arrays(tmp_path, monkeypatch):
+    # A dask compute inside a task on a process worker used to go to the
+    # worker's own cluster, which spread one file's arrays over every worker
+    # and copied them between them (HB2407 survey run: KilledWorker, and each
+    # file about three times slower). It now runs on a local thread pool sized
+    # to the worker's share of the cores.
+    import math
+
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.path.dirname(__file__) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    )
+    from aa_recipe_manager.model.types import StepExecutionHints
+
+    steps = [
+        H.step("start", "const7", out_ports={"v": H.INT},
+               output_map={"v": "__return__"}),
+        H.step("inner", "inner_scheduler", inputs={"x": "${start.v}"},
+               in_ports={"x": H.INT},
+               out_ports={"scheduler": H.PortDeclaration(type="str"),
+                          "threads": H.INT, "x": H.INT},
+               output_map={"scheduler": "scheduler", "threads": "threads", "x": "x"},
+               execution=StepExecutionHints(dask_config={"scheduler": "processes"})),
+    ]
+    try:
+        result = DaskExecutor(n_workers=2, threads_per_worker=1).execute(
+            H.build(steps), user_cache_dir=str(tmp_path / "cache"),
+            checkpoint_mode="eager",
+        )
+    except Exception as exc:  # a locked-down box may forbid spawning
+        pytest.skip(f"process cluster unavailable: {exc}")
+    assert result.outputs["inner"]["scheduler"] == "dask.threaded.get"
+    assert result.outputs["inner"]["threads"] == math.ceil((os.cpu_count() or 2) / 2)
+    assert result.outputs["inner"]["x"] == 7
+
+
 def test_process_escalation_rejects_uncheckpointed_heavy_input():
     # branchB wants a process but its upstream 'start' is not checkpointed and
     # carries a non-JSON-native value -> fail fast with a helpful message.
